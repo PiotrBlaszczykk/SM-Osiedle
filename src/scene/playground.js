@@ -1,12 +1,25 @@
-// Plac zabaw w skali 1:1 (metry): huśtawka, zjeżdżalnia, karuzela, kopuła do wspinaczki, piaskownica.
+// Realistyczny plac zabaw między blokami a garażami w czarno-srebrnej estetyce:
+// ogrodzenie szczebelkowe z furtką, bezpieczna nawierzchnia, wieża ze zjeżdżalnią i drabinką,
+// huśtawka podwójna, huśtawka ważka, karuzela, kopuła wspinaczkowa, piaskownica i ławki.
 import * as THREE from 'three';
 import { patchMaterial, revealDepthMaterial } from './shaders.js';
 
 export function buildPlayground() {
   const group = new THREE.Group();
-  const metal = patchMaterial(new THREE.MeshPhysicalMaterial({ color: 0xe2e4e8, metalness: 1, roughness: 0.18, clearcoat: 1 }), { sweep: 0.6 });
-  const dark = patchMaterial(new THREE.MeshPhysicalMaterial({ color: 0x2a2b2f, metalness: 0.6, roughness: 0.4 }), { sweep: 0.3 });
+  const metal = patchMaterial(
+    new THREE.MeshPhysicalMaterial({ color: 0xe6eaf0, metalness: 0.96, roughness: 0.16, clearcoat: 0.95 }),
+    { sweep: 0.7 }
+  );
+  const satin = patchMaterial(
+    new THREE.MeshPhysicalMaterial({ color: 0x9aa0aa, metalness: 0.85, roughness: 0.34, clearcoat: 0.4 }),
+    { sweep: 0.45 }
+  );
+  const dark = patchMaterial(
+    new THREE.MeshPhysicalMaterial({ color: 0x22252c, metalness: 0.55, roughness: 0.58 }),
+    { mode: 'concrete', sweep: 0.24 }
+  );
   const depth = revealDepthMaterial();
+
   const add = (geo, mat = metal, parent = group) => {
     const m = new THREE.Mesh(geo, mat);
     m.castShadow = true;
@@ -15,7 +28,7 @@ export function buildPlayground() {
     parent.add(m);
     return m;
   };
-  const tube = (a, b, r = 0.06, mat = metal, parent = group) => {
+  const tube = (a, b, r = 0.055, mat = metal, parent = group) => {
     const va = new THREE.Vector3(...a), vb = new THREE.Vector3(...b);
     const len = va.distanceTo(vb);
     const g = new THREE.CylinderGeometry(r, r, len, 8);
@@ -25,109 +38,178 @@ export function buildPlayground() {
     return m;
   };
 
-  // nawierzchnia placu (bezpieczna, gumowa)
-  const base = add(new THREE.BoxGeometry(22, 0.12, 16), dark);
-  base.position.y = 0.06;
-  // obrzeże
-  const rim = new THREE.Shape();
-  rim.moveTo(-11, -8); rim.lineTo(11, -8); rim.lineTo(11, 8); rim.lineTo(-11, 8); rim.lineTo(-11, -8);
-  const hole = new THREE.Path();
-  hole.moveTo(-10.8, -7.8); hole.lineTo(-10.8, 7.8); hole.lineTo(10.8, 7.8); hole.lineTo(10.8, -7.8); hole.lineTo(-10.8, -7.8);
-  rim.holes.push(hole);
-  const rimGeo = new THREE.ExtrudeGeometry(rim, { depth: 0.35, bevelEnabled: false });
-  rimGeo.rotateX(-Math.PI / 2);
-  add(rimGeo);
+  // Bezpieczna nawierzchnia + obrzeże
+  const base = add(new THREE.BoxGeometry(22.4, 0.14, 16.4), dark);
+  base.position.y = 0.07;
 
-  // Huśtawka podwójna
-  const swing = new THREE.Group();
-  swing.position.set(-6, 0, -3.5);
-  group.add(swing);
-  const H = 2.4;
-  for (const x of [-1.8, 1.8]) {
-    tube([x, 0, -0.9], [x, H, 0], 0.07, metal, swing);
-    tube([x, 0, 0.9], [x, H, 0], 0.07, metal, swing);
+  // Ogrodzenie szczebelkowe wokół placu zabaw (z furtką wejściową od północy)
+  const fenceH = 1.05;
+  const hw = 11.1, hd = 8.1;
+  // Górna i dolna poręcz ogrodzenia (z przerwą 2.4 m na wejście)
+  const rails = [
+    [-hw, -hd, -1.2, -hd],
+    [1.2, -hd, hw, -hd],
+    [-hw, hd, hw, hd],
+    [-hw, -hd, -hw, hd],
+    [hw, -hd, hw, hd],
+  ];
+  for (const [x1, z1, x2, z2] of rails) {
+    tube([x1, fenceH, z1], [x2, fenceH, z2], 0.032, metal);
+    tube([x1, 0.22, z1], [x2, 0.22, z2], 0.025, satin);
+    const len = Math.hypot(x2 - x1, z2 - z1);
+    const posts = Math.max(2, Math.round(len / 1.45));
+    for (let i = 0; i <= posts; i++) {
+      const f = i / posts;
+      const px = x1 + (x2 - x1) * f;
+      const pz = z1 + (z2 - z1) * f;
+      const thick = i === 0 || i === posts ? 0.045 : 0.02;
+      tube([px, 0.12, pz], [px, fenceH + (thick > 0.03 ? 0.06 : 0), pz], thick, thick > 0.03 ? metal : satin);
+    }
   }
-  tube([-1.9, H, 0], [1.9, H, 0], 0.08, metal, swing);
+
+  // Huśtawka podwójna (z łańcuchami i profilowanymi siedziskami)
+  const swing = new THREE.Group();
+  swing.position.set(-6.2, 0.12, -3.4);
+  group.add(swing);
+  const H = 2.55;
+  for (const x of [-1.95, 1.95]) {
+    tube([x, 0, -1.0], [x, H, 0], 0.068, metal, swing);
+    tube([x, 0, 1.0], [x, H, 0], 0.068, metal, swing);
+    tube([x, 1.15, -0.56], [x, 1.15, 0.56], 0.04, satin, swing);
+  }
+  tube([-2.1, H, 0], [2.1, H, 0], 0.075, metal, swing);
   const seats = [];
-  for (const x of [-0.8, 0.8]) {
+  for (const x of [-0.85, 0.85]) {
     const pivot = new THREE.Group();
     pivot.position.set(x, H, 0);
     swing.add(pivot);
-    tube([-0.22, 0, 0], [-0.22, -1.8, 0], 0.015, metal, pivot);
-    tube([0.22, 0, 0], [0.22, -1.8, 0], 0.015, metal, pivot);
-    const seat = add(new THREE.BoxGeometry(0.5, 0.05, 0.22), dark, pivot);
-    seat.position.y = -1.82;
+    tube([-0.24, 0, 0], [-0.24, -1.9, 0], 0.014, metal, pivot);
+    tube([0.24, 0, 0], [0.24, -1.9, 0], 0.014, metal, pivot);
+    const seat = add(new THREE.BoxGeometry(0.56, 0.06, 0.24), dark, pivot);
+    seat.position.y = -1.92;
     seats.push(pivot);
   }
 
-  // Zjeżdżalnia z wieżą
+  // Rozbudowana wieża wspinaczkowa ze zjeżdżalnią, barierkami i drabinką
   const slide = new THREE.Group();
-  slide.position.set(4.5, 0, -3);
+  slide.position.set(4.8, 0.12, -2.8);
   group.add(slide);
-  for (const [x, z] of [[-0.8, -0.8], [0.8, -0.8], [-0.8, 0.8], [0.8, 0.8]]) tube([x, 0, z], [x, 2.9, z], 0.07, metal, slide);
-  const deck = add(new THREE.BoxGeometry(1.8, 0.1, 1.8), dark, slide);
-  deck.position.y = 1.5;
-  const roof = add(new THREE.ConeGeometry(1.45, 0.9, 4), metal, slide);
-  roof.position.y = 3.3;
+  for (const [x, z] of [[-0.9, -0.9], [0.9, -0.9], [-0.9, 0.9], [0.9, 0.9]]) {
+    tube([x, 0, z], [x, 3.1, z], 0.068, metal, slide);
+  }
+  const deck = add(new THREE.BoxGeometry(2.0, 0.12, 2.0), dark, slide);
+  deck.position.y = 1.6;
+  // Barierki na podeście wieży
+  for (const [a, b] of [
+    [[-0.9, 2.35, -0.9], [-0.9, 2.35, 0.9]],
+    [[0.9, 2.35, -0.9], [0.9, 2.35, 0.9]],
+    [[-0.9, 2.35, -0.9], [-0.35, 2.35, -0.9]],
+    [[0.35, 2.35, -0.9], [0.9, 2.35, -0.9]],
+  ]) {
+    tube(a, b, 0.035, metal, slide);
+  }
+  const roof = add(new THREE.ConeGeometry(1.62, 0.95, 4), satin, slide);
+  roof.position.y = 3.55;
   roof.rotation.y = Math.PI / 4;
-  const chute = add(new THREE.BoxGeometry(0.7, 0.06, 3.4), metal, slide);
-  chute.position.set(0, 0.8, 2.45);
-  chute.rotation.x = Math.atan2(1.4, 3.1);
-  for (let i = 0; i < 5; i++) tube([-0.35, 0.3 * i, -0.9 - 0.25 * i], [0.35, 0.3 * i, -0.9 - 0.25 * i], 0.03, metal, slide);
-  tube([-0.35, 0, -0.9], [-0.35, 1.5, -2.1], 0.04, metal, slide);
-  tube([0.35, 0, -0.9], [0.35, 1.5, -2.1], 0.04, metal, slide);
+  // Ślizg z burtami bocznymi
+  const chuteAngle = Math.atan2(1.5, 3.2);
+  const chute = add(new THREE.BoxGeometry(0.72, 0.06, 3.55), metal, slide);
+  chute.position.set(0, 0.85, 2.55);
+  chute.rotation.x = chuteAngle;
+  for (const side of [-0.38, 0.38]) {
+    const rail = add(new THREE.BoxGeometry(0.06, 0.22, 3.55), satin, slide);
+    rail.position.set(side, 0.94, 2.55);
+    rail.rotation.x = chuteAngle;
+  }
+  // Drabinka wejściowa
+  for (let i = 0; i < 6; i++) {
+    tube([-0.38, 0.26 * i + 0.15, -0.95 - 0.22 * i], [0.38, 0.26 * i + 0.15, -0.95 - 0.22 * i], 0.028, metal, slide);
+  }
+  tube([-0.38, 0, -2.15], [-0.38, 1.65, -0.9], 0.04, metal, slide);
+  tube([0.38, 0, -2.15], [0.38, 1.65, -0.9], 0.04, metal, slide);
 
-  // Karuzela
+  // Huśtawka ważka (bujana)
+  const seesawBase = new THREE.Group();
+  seesawBase.position.set(-0.4, 0.12, -3.8);
+  group.add(seesawBase);
+  tube([0, 0, -0.25], [0, 0.58, 0], 0.055, metal, seesawBase);
+  tube([0, 0, 0.25], [0, 0.58, 0], 0.055, metal, seesawBase);
+  const seesawBeam = new THREE.Group();
+  seesawBeam.position.y = 0.58;
+  seesawBase.add(seesawBeam);
+  add(new THREE.BoxGeometry(3.4, 0.1, 0.22), metal, seesawBeam);
+  for (const sx of [-1.45, 1.45]) {
+    const sSeat = add(new THREE.BoxGeometry(0.42, 0.08, 0.28), dark, seesawBeam);
+    sSeat.position.set(sx, 0.08, 0);
+    tube([sx * 0.78, 0.05, 0], [sx * 0.78, 0.36, 0], 0.025, metal, seesawBeam);
+    tube([sx * 0.78, 0.36, -0.16], [sx * 0.78, 0.36, 0.16], 0.022, metal, seesawBeam);
+  }
+
+  // Karuzela z poręczami
   const carousel = new THREE.Group();
-  carousel.position.set(-5.5, 0, 4);
+  carousel.position.set(-5.8, 0.12, 3.8);
   group.add(carousel);
-  const disc = add(new THREE.CylinderGeometry(1.4, 1.4, 0.12, 32), metal, carousel);
-  disc.position.y = 0.35;
   const spin = new THREE.Group();
   carousel.add(spin);
+  const disc = add(new THREE.CylinderGeometry(1.5, 1.5, 0.12, 32), satin, spin);
+  disc.position.y = 0.32;
   for (let i = 0; i < 4; i++) {
     const a = (i / 4) * Math.PI * 2;
-    tube([Math.cos(a) * 1.25, 0.4, Math.sin(a) * 1.25], [Math.cos(a) * 0.2, 1.1, Math.sin(a) * 0.2], 0.035, metal, spin);
+    tube([Math.cos(a) * 1.32, 0.36, Math.sin(a) * 1.32], [Math.cos(a) * 1.32, 1.05, Math.sin(a) * 1.32], 0.032, metal, spin);
+    tube([Math.cos(a) * 1.32, 1.05, Math.sin(a) * 1.32], [Math.cos(a) * 0.25, 1.05, Math.sin(a) * 0.25], 0.032, metal, spin);
   }
-  tube([0, 0.4, 0], [0, 1.15, 0], 0.06, metal, spin);
-  spin.add(disc);
+  tube([0, 0.36, 0], [0, 1.12, 0], 0.065, metal, spin);
+  const wheel = add(new THREE.TorusGeometry(0.32, 0.03, 8, 20), metal, spin);
+  wheel.rotation.x = Math.PI / 2;
+  wheel.position.y = 1.12;
 
-  // Kopuła do wspinaczki (siatka geodezyjna)
-  const domeGeo = new THREE.IcosahedronGeometry(1.9, 1);
+  // Kopuła geodezyjna do wspinaczki
+  const domeGeo = new THREE.IcosahedronGeometry(1.95, 1);
   const domeEdges = new THREE.EdgesGeometry(domeGeo);
   const pos = domeEdges.attributes.position;
   const dome = new THREE.Group();
-  dome.position.set(3.5, 0, 4.2);
+  dome.position.set(4.2, 0.12, 3.9);
   group.add(dome);
   for (let i = 0; i < pos.count; i += 2) {
     const a = [pos.getX(i), pos.getY(i), pos.getZ(i)];
     const b = [pos.getX(i + 1), pos.getY(i + 1), pos.getZ(i + 1)];
     if (a[1] < -0.05 || b[1] < -0.05) continue;
-    tube(a, b, 0.035, metal, dome);
+    tube(a, b, 0.034, metal, dome);
   }
 
-  // Piaskownica
-  const sandRim = add(new THREE.BoxGeometry(3.2, 0.3, 3.2), metal);
-  sandRim.position.set(0, 0.15, 1.5);
-  const sand = add(new THREE.BoxGeometry(2.9, 0.32, 2.9), dark);
-  sand.position.set(0, 0.17, 1.5);
+  // Piaskownica z narożnymi siedziskami
+  const sandRim = add(new THREE.BoxGeometry(3.4, 0.34, 3.4), satin);
+  sandRim.position.set(-0.6, 0.27, 2.2);
+  const sand = add(new THREE.BoxGeometry(3.0, 0.36, 3.0), dark);
+  sand.position.set(-0.6, 0.29, 2.2);
+  for (const [cx, cz] of [[-1.55, 0.65], [1.55, 0.65], [-1.55, 3.75], [1.55, 3.75]]) {
+    const corner = add(new THREE.BoxGeometry(0.6, 0.08, 0.6), metal);
+    corner.position.set(-0.6 + cx * 0.85, 0.48, cz);
+  }
 
-  // Ławki
-  for (const [x, z, r] of [[-9.5, 0, Math.PI / 2], [9.5, 0, -Math.PI / 2]]) {
-    const bench = add(new THREE.BoxGeometry(1.8, 0.08, 0.45), metal);
-    bench.position.set(x, 0.45, z);
+  // Ławki parkowe z podłokietnikami i koszem
+  for (const [x, z, r] of [[-9.4, 0.2, Math.PI / 2], [9.4, 0.2, -Math.PI / 2]]) {
+    const bench = new THREE.Group();
+    bench.position.set(x, 0.12, z);
     bench.rotation.y = r;
-    const back = add(new THREE.BoxGeometry(1.8, 0.4, 0.06), metal);
-    back.position.set(x + (r > 0 ? -0.22 : 0.22), 0.75, z);
-    back.rotation.y = r;
+    group.add(bench);
+    const seat = add(new THREE.BoxGeometry(1.9, 0.07, 0.48), metal, bench);
+    seat.position.y = 0.46;
+    const back = add(new THREE.BoxGeometry(1.9, 0.38, 0.06), satin, bench);
+    back.position.set(0, 0.78, -0.22);
+    for (const lx of [-0.82, 0.82]) {
+      const leg = add(new THREE.BoxGeometry(0.08, 0.62, 0.44), dark, bench);
+      leg.position.set(lx, 0.31, 0);
+    }
   }
 
   return {
     group,
     update(t) {
-      seats[0].rotation.x = Math.sin(t * 1.6) * 0.55;
-      seats[1].rotation.x = Math.sin(t * 1.6 + 1.9) * 0.4;
-      spin.rotation.y = t * 0.5;
+      seats[0].rotation.x = Math.sin(t * 1.55) * 0.52;
+      seats[1].rotation.x = Math.sin(t * 1.55 + 1.9) * 0.38;
+      seesawBeam.rotation.z = Math.sin(t * 1.25) * 0.19;
+      spin.rotation.y = t * 0.45;
     },
   };
 }

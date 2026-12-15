@@ -625,9 +625,9 @@ main {
 /* ---------- Hero ---------- */
 .hero {
   min-height: 100svh;
-  justify-content: space-between;
-  padding-top: calc(var(--nav-h) + clamp(24px, 6vh, 72px));
-  padding-bottom: 26px;
+  justify-content: center;
+  padding-top: calc(var(--nav-h) + 20px);
+  padding-bottom: 40px;
 }
 
 .hero__inner {

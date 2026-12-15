@@ -1,4 +1,5 @@
-// Wspólne efekty shaderów: "skan" budujący makietę, przesuwający się połysk i proceduralne okna.
+// Shadery dla realistycznej, czarno-srebrnej makiety architektonicznej:
+// fala skanowania (uReveal), wędrujący połysk (uSweep), proceduralne mikrofaktury i cienie kontaktowe (AO).
 import * as THREE from 'three';
 
 export const shared = {
@@ -8,30 +9,56 @@ export const shared = {
   uOrigin: { value: new THREE.Vector2(0, 0) },
 };
 
-const HASH = /* glsl */ `
+const NOISE_GLSL = /* glsl */ `
 float smHash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float smNoise(vec2 p){
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(smHash(i), smHash(i + vec2(1.0, 0.0)), u.x),
+    mix(smHash(i + vec2(0.0, 1.0)), smHash(i + vec2(1.0, 1.0)), u.x),
+    u.y
+  );
+}
+float smFbm(vec2 p){
+  float v = 0.0;
+  v += 0.55 * smNoise(p);
+  v += 0.30 * smNoise(p * 2.13 + vec2(13.7, 5.2));
+  v += 0.15 * smNoise(p * 4.71 + vec2(3.1, 19.4));
+  return v;
+}
 `;
 
 /**
- * Dokleja do materiału fizycznego: odsłanianie (skan), połysk, opcjonalnie okna/drzwi.
- * opts.pattern: true dla budynków (wymaga atrybutów aKind, aTop, aSeed)
- * opts.stripes: true dla pól uprawnych (rysunek bruzd)
- * opts.sweep: siła połysku
+ * Dokleja do materiału fizycznego: odsłanianie (skan), pas srebrnego połysku,
+ * cienie kontaktowe przy gruncie i proceduralną mikrofakturę powierzchni.
+ *
+ * opts.mode: 'none' | 'facade' | 'roof' | 'asphalt' | 'grass' | 'foliage' | 'concrete' | 'field'
+ * opts.aoHeight: wysokość zanikania cienia kontaktowego przy gruncie [m]
  */
 export function patchMaterial(mat, opts = {}) {
-  const { pattern = false, stripes = false, sweep = 0.5, rim = 1.6 } = opts;
+  const {
+    mode = 'none',
+    sweep = 0.48,
+    rim = 1.5,
+    aoHeight = 0.0,
+    aoStrength = 0.52,
+  } = opts;
+
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, shared);
     shader.uniforms.uSweepGain = { value: sweep };
     shader.uniforms.uRimGain = { value: rim };
+    shader.uniforms.uAoHeight = { value: aoHeight };
+    shader.uniforms.uAoStrength = { value: aoStrength };
 
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
         `#include <common>
         varying vec3 vWPos;
-        varying vec3 vWNormal;
-        ${pattern ? 'attribute float aKind; attribute float aTop; attribute float aSeed; varying float vKind; varying float vTop; varying float vSeed;' : ''}`
+        varying vec3 vWNormal;`
       )
       .replace(
         '#include <begin_vertex>',
@@ -45,19 +72,109 @@ export function patchMaterial(mat, opts = {}) {
           #endif
           vWPos = (modelMatrix * wp).xyz;
           vWNormal = normalize(mat3(modelMatrix) * wn);
-          ${pattern ? 'vKind = aKind; vTop = aTop; vSeed = aSeed;' : ''}
         }`
       );
+
+    let colorMod = '';
+    let roughMod = '';
+
+    if (mode === 'facade') {
+      colorMod = /* glsl */ `
+        {
+          vec3 an = abs(smN);
+          vec2 fuv = an.x > an.z ? vWPos.zy : vWPos.xy;
+          float plaster = smFbm(fuv * 1.4) * 0.11 - 0.055;
+          // subtelne spoiny płyt elewacyjnych i gzymsy międzykondygnacyjne
+          float hSeam = smoothstep(0.06, 0.0, abs(fract((vWPos.y - 0.95) / 2.85) - 0.5) * 2.0 - 0.96);
+          float vSeam = smoothstep(0.05, 0.0, abs(fract(fuv.x / 3.0) - 0.5) * 2.0 - 0.975) * step(0.95, vWPos.y);
+          // ciemniejszy tynk cokołu (piwnica)
+          float plinthBand = 1.0 - smoothstep(0.82, 1.02, vWPos.y);
+          float seamDark = max(hSeam * 0.14, vSeam * 0.08);
+          diffuseColor.rgb *= (1.0 + plaster - seamDark);
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.56, plinthBand * step(an.y, 0.4));
+        }
+      `;
+      roughMod = /* glsl */ `
+        {
+          float g = smNoise(vWPos.xz * 2.2 + vWPos.y * 1.7);
+          roughnessFactor = clamp(roughnessFactor + (g - 0.5) * 0.14, 0.12, 0.92);
+        }
+      `;
+    } else if (mode === 'roof') {
+      colorMod = /* glsl */ `
+        {
+          float felt = smFbm(vWPos.xz * 0.55);
+          float strips = smoothstep(0.92, 1.0, abs(fract(vWPos.x * 0.5) - 0.5) * 2.0);
+          diffuseColor.rgb *= 0.86 + felt * 0.24 - strips * 0.1;
+        }
+      `;
+      roughMod = /* glsl */ `
+        roughnessFactor = clamp(roughnessFactor + (smFbm(vWPos.xz * 0.8) - 0.5) * 0.25, 0.25, 0.95);
+      `;
+    } else if (mode === 'asphalt') {
+      colorMod = /* glsl */ `
+        {
+          float grit = smNoise(vWPos.xz * 3.8) * 0.14 + smFbm(vWPos.xz * 0.22) * 0.16;
+          diffuseColor.rgb *= 0.84 + grit;
+        }
+      `;
+      roughMod = /* glsl */ `
+        roughnessFactor = clamp(roughnessFactor + (smFbm(vWPos.xz * 0.35) - 0.5) * 0.22, 0.42, 0.96);
+      `;
+    } else if (mode === 'concrete') {
+      colorMod = /* glsl */ `
+        {
+          float slab = smFbm(vWPos.xz * 0.7);
+          float joint = max(
+            smoothstep(0.95, 1.0, abs(fract(vWPos.x / 2.4) - 0.5) * 2.0),
+            smoothstep(0.95, 1.0, abs(fract(vWPos.z / 2.4) - 0.5) * 2.0)
+          );
+          diffuseColor.rgb *= 0.88 + slab * 0.2 - joint * 0.14;
+        }
+      `;
+    } else if (mode === 'grass') {
+      colorMod = /* glsl */ `
+        {
+          float turf = smFbm(vWPos.xz * 0.18) * 0.34 + smNoise(vWPos.xz * 1.6) * 0.12;
+          diffuseColor.rgb *= 0.76 + turf;
+        }
+      `;
+    } else if (mode === 'field') {
+      colorMod = /* glsl */ `
+        {
+          float furrow = smoothstep(0.32, 0.52, abs(fract(dot(vWPos.xz, vec2(0.38, 0.92)) / 2.4) - 0.5) * 2.0);
+          float patchN = smFbm(vWPos.xz * 0.045);
+          diffuseColor.rgb *= (0.72 + 0.24 * furrow) * (0.82 + 0.32 * patchN);
+        }
+      `;
+    } else if (mode === 'foliage') {
+      colorMod = /* glsl */ `
+        {
+          float leaf = smFbm(vWPos.xz * 0.95 + vWPos.y * 0.7);
+          float topBoost = smoothstep(2.0, 14.0, vWPos.y) * 0.35 + max(0.0, smN.y) * 0.28;
+          diffuseColor.rgb *= 0.62 + leaf * 0.42 + topBoost;
+        }
+      `;
+      roughMod = /* glsl */ `
+        roughnessFactor = clamp(roughnessFactor + (smNoise(vWPos.xz * 2.1) - 0.5) * 0.22, 0.22, 0.85);
+      `;
+    }
+
+    const aoSnippet =
+      aoHeight > 0
+        ? `float smAo = mix(1.0 - uAoStrength, 1.0, smoothstep(0.0, uAoHeight, max(0.0, vWPos.y)));
+           diffuseColor.rgb *= smAo;`
+        : '';
 
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
         `#include <common>
-        ${HASH}
+        ${NOISE_GLSL}
         uniform float uTime; uniform float uReveal; uniform float uSweep; uniform vec2 uOrigin;
         uniform float uSweepGain; uniform float uRimGain;
-        varying vec3 vWPos; varying vec3 vWNormal;
-        ${pattern ? 'varying float vKind; varying float vTop; varying float vSeed;' : ''}`
+        uniform float uAoHeight; uniform float uAoStrength;
+        varying vec3 vWPos; varying vec3 vWNormal;`
       )
       .replace(
         'void main() {',
@@ -66,70 +183,36 @@ export function patchMaterial(mat, opts = {}) {
         float smCut = (uReveal - smDist) * 0.55;
         if (vWPos.y > smCut) discard;
         float smRim = 1.0 - smoothstep(0.0, 1.0, smCut - vWPos.y);
-        float smWin = 0.0; float smLit = 0.0; float smDoor = 0.0; float smRoof = 0.0;
-        vec3 smN = normalize(vWNormal);
-        ${pattern ? PATTERN : ''}`
+        vec3 smN = normalize(vWNormal);`
       )
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
-        ${pattern ? 'diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.035), smWin); diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.62, smDoor); diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.55, smRoof);' : ''}
-        ${stripes ? 'diffuseColor.rgb *= 0.75 + 0.25 * smoothstep(0.35, 0.5, abs(fract(dot(vWPos.xz, vec2(0.38, 0.92)) / 2.2) - 0.5) * 2.0);' : ''}`
+        ${colorMod}
+        ${aoSnippet}`
       )
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
-        ${pattern ? 'roughnessFactor = mix(roughnessFactor, 0.04, smWin); roughnessFactor = mix(roughnessFactor, 0.22, smDoor); roughnessFactor = mix(roughnessFactor, 0.55, smRoof);' : ''}`
-      )
-      .replace(
-        '#include <metalnessmap_fragment>',
-        `#include <metalnessmap_fragment>
-        ${pattern ? 'metalnessFactor = mix(metalnessFactor, 1.0, smWin);' : ''}`
+        ${roughMod}`
       )
       .replace(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
         {
-          float smFres = pow(1.0 - abs(dot(normal, normalize(vViewPosition))), 2.0);
+          float smFres = pow(1.0 - abs(dot(normal, normalize(vViewPosition))), 2.2);
           float s = dot(vWPos.xz, vec2(0.857, 0.514)) - uSweep;
-          float smSweep = exp(-s * s / 60.0);
-          totalEmissiveRadiance += vec3(smSweep * uSweepGain * (0.35 + smFres));
+          float smSweep = exp(-s * s / 68.0);
+          totalEmissiveRadiance += vec3(0.95, 0.97, 1.0) * (smSweep * uSweepGain * (0.32 + smFres));
           totalEmissiveRadiance += vec3(smRim * uRimGain);
-          totalEmissiveRadiance += vec3(0.86, 0.9, 1.0) * smLit * 0.9;
         }`
       );
   };
-  mat.customProgramCacheKey = () => `sm-${pattern}-${stripes}-${sweep}-${rim}`;
+  mat.customProgramCacheKey = () => `sm-v2-${mode}-${sweep}-${rim}-${aoHeight}-${aoStrength}`;
   return mat;
 }
 
-// Okna bloków, okna domów, bramy garaży, ciemniejsze dachy.
-const PATTERN = /* glsl */ `
-  if (abs(smN.y) < 0.35) {
-    vec2 t = normalize(vec2(-smN.z, smN.x));
-    float u = dot(vWPos.xz, t);
-    float v = vWPos.y;
-    if (vKind < 0.5) {
-      float cu = fract(u / 3.1); float cv = fract((v - 1.4) / 2.8);
-      vec2 cell = vec2(floor(u / 3.1), floor((v - 1.4) / 2.8));
-      smWin = step(0.2, cu) * step(cu, 0.8) * step(0.26, cv) * step(cv, 0.86) * step(1.4, v) * step(v, vTop - 0.8);
-      smLit = smWin * step(0.93, smHash(cell + floor(vSeed * 100.0 + 0.5) * 0.01)) * (0.75 + 0.25 * sin(uTime * 0.6 + vSeed * 7.0 + cell.x));
-    } else if (vKind < 1.5) {
-      float cu = fract(u / 3.0);
-      smDoor = step(0.08, cu) * step(cu, 0.92) * step(v, 2.15);
-      smDoor *= 0.75 + 0.25 * step(0.5, fract(v * 4.0));
-    } else if (vKind < 2.5) {
-      float cu = fract(u / 3.8); float cv = fract((v - 0.9) / 2.9);
-      vec2 cell = vec2(floor(u / 3.8), floor((v - 0.9) / 2.9));
-      smWin = step(0.32, cu) * step(cu, 0.68) * step(0.25, cv) * step(cv, 0.78) * step(0.9, v) * step(v, vTop - 0.3);
-      smLit = smWin * step(0.88, smHash(cell + floor(vSeed * 100.0 + 0.5) * 0.01));
-    }
-  } else if (smN.y > 0.5) {
-    smRoof = vKind > 3.5 ? 0.35 + 0.35 * step(0.5, fract(vWPos.y * 3.0)) : 0.25;
-  }
-`;
-
-// Materiał cieni z tym samym skanem: cień pojawia się dopiero razem z budynkiem.
+// Materiał cieni z tym samym skanem: cień pojawia się razem z bryłą.
 export function revealDepthMaterial() {
   const m = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
   m.onBeforeCompile = (shader) => {
@@ -151,12 +234,12 @@ export function revealDepthMaterial() {
       .replace('#include <common>', '#include <common>\nuniform float uReveal; uniform vec2 uOrigin; varying vec3 vWPos;')
       .replace('void main() {', 'void main() {\n if (vWPos.y > (uReveal - length(vWPos.xz - uOrigin)) * 0.55) discard;');
   };
-  m.customProgramCacheKey = () => 'sm-depth';
+  m.customProgramCacheKey = () => 'sm-depth-v2';
   return m;
 }
 
-// Materiał linii krawędzi (rysunek architektoniczny), z tym samym skanem i połyskiem.
-export function edgeMaterial(opacity = 0.28) {
+// Subtelny rysunek krawędzi architektonicznych (pojawia się tuż przed bryłą podczas skanu).
+export function edgeMaterial(opacity = 0.2) {
   return new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
@@ -174,13 +257,12 @@ export function edgeMaterial(opacity = 0.28) {
       void main(){
         float d = length(vWPos.xz - uOrigin);
         float cut = (uReveal - d) * 0.55;
-        // linie pojawiają się odrobinę przed bryłą: najpierw rysunek, potem materiał
         if (vWPos.y > cut + 3.0) discard;
         float s = dot(vWPos.xz, vec2(0.857, 0.514)) - uSweep;
-        float sweep = exp(-s * s / 40.0);
+        float sweep = exp(-s * s / 42.0);
         float lead = 1.0 - smoothstep(0.0, 6.0, cut - vWPos.y);
-        float a = uOpacity + sweep * 0.7 + lead * 0.6;
-        gl_FragColor = vec4(vec3(0.92, 0.94, 0.97) * (1.0 + sweep * 1.5), a);
+        float a = uOpacity + sweep * 0.65 + lead * 0.55;
+        gl_FragColor = vec4(vec3(0.94, 0.96, 1.0) * (1.0 + sweep * 1.4), a);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,
