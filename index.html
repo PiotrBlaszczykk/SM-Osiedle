@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="pl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Spółdzielnia Mieszkaniowa w Lasowicach Wielkich</title>
+    <meta name="description" content="Spółdzielnia Mieszkaniowa „Osiedle” w Lasowicach Wielkich. Informacje dla mieszkańców, ogłoszenia, opłaty, zgłaszanie usterek i kontakt." />
+    <meta name="theme-color" content="#020203" />
+    <meta property="og:title" content="Spółdzielnia Mieszkaniowa w Lasowicach Wielkich" />
+    <meta property="og:description" content="Nasze osiedle przy ul. Osiedle w Lasowicach Wielkich. Ogłoszenia, opłaty, usterki i kontakt w jednym miejscu." />
+    <meta property="og:type" content="website" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  </head>
+  <body>
+    <a class="skip-link" href="#tresc">Przejdź do treści</a>
+
+    <!-- Scena 3D: makieta osiedla -->
+    <div class="stage" aria-hidden="true">
+      <canvas id="scene"></canvas>
+      <div class="stage__fallback"></div>
+      <div class="stage__vignette"></div>
+    </div>
+
+    <!-- Ekran ładowania -->
+    <div class="loader" role="status" aria-live="polite">
+      <div class="loader__inner">
+        <span class="loader__label">Budujemy makietę osiedla</span>
+        <span class="loader__count"><span data-count>0</span>%</span>
+        <span class="loader__bar"><span data-bar></span></span>
+      </div>
+    </div>
+
+    <header class="nav" data-nav>
+      <a class="nav__brand" href="#start" aria-label="Strona główna">
+        <svg class="nav__mark" viewBox="0 0 40 40" aria-hidden="true">
+          <rect x="1" y="1" width="38" height="38" rx="10" fill="none" stroke="url(#silver)" stroke-width="1.5" />
+          <path d="M11 28V16l5-3v15M18 28V12l5-3v19M25 28V15l5-3v16" fill="none" stroke="url(#silver)" stroke-width="1.6" stroke-linejoin="round" />
+          <defs>
+            <linearGradient id="silver" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stop-color="#ffffff" />
+              <stop offset=".5" stop-color="#8e9298" />
+              <stop offset="1" stop-color="#e6e8eb" />
+            </linearGradient>
+          </defs>
+        </svg>
+        <span class="nav__name">SM „Osiedle”<small>Lasowice Wielkie</small></span>
+      </a>
+
+      <nav class="nav__links" aria-label="Główna nawigacja">
+        <a href="#o-nas">O nas</a>
+        <a href="#osiedle">Osiedle</a>
+        <a href="#mieszkancy">Dla mieszkańców</a>
+        <a href="#ogloszenia">Ogłoszenia</a>
+        <a href="#kontakt">Kontakt</a>
+      </nav>
+
+      <div class="nav__tools">
+        <button class="nav__tool" type="button" data-fontsize aria-pressed="false" aria-label="Powiększ tekst" title="Powiększ tekst">A<sup>+</sup></button>
+        <button class="btn btn--silver nav__cta" type="button" data-open-sheet="fault">Zgłoś usterkę</button>
+        <button class="nav__burger" type="button" data-menu-toggle aria-expanded="false" aria-controls="menu" aria-label="Otwórz menu">
+          <span></span><span></span>
+        </button>
+      </div>
+    </header>
+
+    <div class="menu" id="menu" data-menu hidden>
+      <nav aria-label="Menu mobilne">
+        <a href="#o-nas">O nas</a>
+        <a href="#osiedle">Osiedle</a>
+        <a href="#mieszkancy">Dla mieszkańców</a>
+        <a href="#ogloszenia">Ogłoszenia</a>
+        <a href="#kontakt">Kontakt</a>
+      </nav>
+    </div>
+
+    <!-- Pasek postępu przelotu -->
+    <aside class="rail" aria-label="Etapy przelotu nad osiedlem">
+      <ol class="rail__marks" data-rail></ol>
+      <span class="rail__track" aria-hidden="true"><span class="rail__fill" data-rail-fill></span></span>
+    </aside>
+
+    <div class="hud" aria-hidden="true">
+      <span data-hud-coords>50.87365° N · 18.20050° E</span>
+      <span data-hud-alt>WYS. 245 m</span>
+    </div>
+
+    <main id="tresc">
+      <!-- START -->
+      <section class="section hero" id="start" data-section="Start">
+        <div class="hero__inner">
+          <p class="eyebrow hero__eyebrow" data-hero-in>ul. Osiedle · 46-282 Lasowice Wielkie</p>
+          <h1 class="hero__title" data-hero-title>
+            <span class="line"><span class="silver">Spółdzielnia</span></span>
+            <span class="line"><span class="silver">Mieszkaniowa</span></span>
+            <span class="line line--small"><span class="silver">w Lasowicach Wielkich</span></span>
+          </h1>
+          <p class="hero__lead" data-hero-in>Wszystko, czego potrzebujesz jako mieszkaniec, w jednym miejscu. Przewiń w dół i przeleć nad naszym osiedlem.</p>
+          <div class="hero__actions" data-hero-in>
+            <a class="btn btn--silver" href="#mieszkancy">Sprawy mieszkańców</a>
+            <a class="btn btn--ghost" href="#kontakt">Kontakt i siedziba</a>
+          </div>
+        </div>
+        <a class="scroll-cue" href="#o-nas" data-hero-in>
+          <span class="scroll-cue__line"></span>
+          <span>Przewiń, aby przelecieć nad osiedlem</span>
+        </a>
+      </section>
+
+      <!-- O NAS -->
+      <section class="section story" id="o-nas" data-section="O nas">
+        <div class="panel panel--left" data-reveal>
+          <p class="eyebrow">01 · O nas</p>
+          <h2 class="h2"><span class="silver">Wspólny dom.</span><br />Wspólna odpowiedzialność.</h2>
+          <p class="lead">Spółdzielnia Mieszkaniowa „Osiedle” to my, mieszkańcy. Razem dbamy o budynki przy ul. Osiedle 1–12, zieleń i wspólne fundusze, tak żeby na osiedlu żyło się spokojnie i wygodnie.</p>
+          <ul class="ticks">
+            <li>Przejrzyste rozliczenia i dokumenty</li>
+            <li>Szybka reakcja na zgłoszenia usterek</li>
+            <li>Remonty i przeglądy planowane z wyprzedzeniem</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- OSIEDLE -->
+      <section class="section story" id="osiedle" data-section="Osiedle">
+        <div class="panel panel--right" data-reveal>
+          <p class="eyebrow">02 · Nasze osiedle</p>
+          <h2 class="h2"><span class="silver">Cztery bloki.</span><br />Las po drugiej stronie drogi.</h2>
+          <p class="lead">Kameralne osiedle na zachodnim skraju Lasowic Wielkich. Między blokami zieleń, plac zabaw i trzy szeregi garaży, a kilka kroków dalej sklep i przystanek.</p>
+          <dl class="stats">
+            <div><dt data-count-to="4">4</dt><dd>budynki mieszkalne</dd></div>
+            <div><dt data-count-to="3">3</dt><dd>rzędy garaży</dd></div>
+            <div><dt data-count-to="1">1</dt><dd>plac zabaw</dd></div>
+          </dl>
+        </div>
+      </section>
+
+      <!-- PRZELOT: między blokami -->
+      <section class="section story story--short" data-section="Między blokami" aria-label="Między blokami">
+        <div class="panel panel--left panel--quote" data-reveal>
+          <p class="quote">„Najlepsze osiedle to takie, o które dba się na co dzień, a nie tylko od święta.”</p>
+        </div>
+      </section>
+
+      <!-- DLA MIESZKAŃCÓW -->
+      <section class="section residents" id="mieszkancy" data-section="Plac zabaw">
+        <div class="panel panel--wide" data-reveal>
+          <p class="eyebrow">03 · Dla mieszkańców</p>
+          <h2 class="h2"><span class="silver">Sprawy do załatwienia.</span><br />Bez kolejki i bez szukania.</h2>
+          <div class="cards">
+            <button class="card" type="button" data-open-sheet="fault" data-tilt>
+              <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M19.5 6.5a6 6 0 0 0-7.6 7.6L5 21v6h6l6.9-6.9a6 6 0 0 0 7.6-7.6l-3.9 3.9-3.5-.5-.5-3.5z" /></svg>
+              <h3>Zgłoś usterkę</h3>
+              <p>Cieknący kran, zepsute oświetlenie, problem na klatce. Opisz i przygotuj zgłoszenie.</p>
+              <span class="card__go" aria-hidden="true">Otwórz →</span>
+            </button>
+            <button class="card" type="button" data-open-sheet="fees" data-tilt>
+              <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="4" y="8" width="24" height="17" rx="3" /><path d="M4 13h24M9 20h5" /></svg>
+              <h3>Opłaty</h3>
+              <p>Numer konta spółdzielni, zasady rozliczeń i terminy płatności.</p>
+              <span class="card__go" aria-hidden="true">Sprawdź →</span>
+            </button>
+            <a class="card" href="#ogloszenia" data-tilt>
+              <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M6 13v6h4l9 5V8l-9 5zM23 12a5 5 0 0 1 0 8" /></svg>
+              <h3>Ogłoszenia</h3>
+              <p>Przeglądy, odczyty liczników i bieżące prace na terenie osiedla.</p>
+              <span class="card__go" aria-hidden="true">Przejdź →</span>
+            </a>
+            <button class="card" type="button" data-open-sheet="docs" data-tilt>
+              <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M9 4h10l6 6v18H9zM19 4v6h6M13 17h8M13 22h8" /></svg>
+              <h3>Dokumenty</h3>
+              <p>Statut, regulaminy, wnioski i sprawozdania do pobrania.</p>
+              <span class="card__go" aria-hidden="true">Zobacz →</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- OGŁOSZENIA -->
+      <section class="section news" id="ogloszenia" data-section="Garaże">
+        <div class="panel panel--right" data-reveal>
+          <p class="eyebrow">04 · Ogłoszenia</p>
+          <h2 class="h2"><span class="silver">Co słychać</span><br />na osiedlu.</h2>
+          <ul class="news__list" data-news></ul>
+        </div>
+      </section>
+
+      <!-- KONTAKT -->
+      <section class="section contact" id="kontakt" data-section="Kontakt">
+        <div class="panel panel--wide panel--contact" data-reveal>
+          <p class="eyebrow">05 · Kontakt</p>
+          <h2 class="h2"><span class="silver">Jesteśmy na miejscu.</span></h2>
+          <div class="contact__grid" data-contact></div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Okno szczegółów (Zgłoś usterkę / Opłaty / Dokumenty) -->
+    <div class="sheet" data-sheet role="dialog" aria-modal="true" aria-labelledby="sheet-title" hidden>
+      <div class="sheet__dialog">
+        <button class="sheet__close" type="button" data-sheet-close aria-label="Zamknij okno">×</button>
+        <div data-sheet-body></div>
+      </div>
+    </div>
+
+    <footer class="footer">
+      <div class="footer__inner">
+        <p>© <span data-year></span> Spółdzielnia Mieszkaniowa „Osiedle” w Lasowicach Wielkich</p>
+        <p class="footer__meta">
+          Makieta na podstawie danych <a href="https://www.openstreetmap.org/copyright" rel="noopener" target="_blank">© OpenStreetMap</a>
+          <button class="linklike" type="button" data-motion-toggle>Wyłącz animacje</button>
+        </p>
+      </div>
+    </footer>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
