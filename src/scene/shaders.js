@@ -1,5 +1,6 @@
-// Shadery dla realistycznej, czarno-srebrnej makiety architektonicznej:
-// fala skanowania (uReveal), wędrujący połysk (uSweep), proceduralne mikrofaktury i cienie kontaktowe (AO).
+// Shadery dla maksymalnie realistycznej, czarno-srebrnej makiety architektonicznej:
+// fala skanowania (uReveal), wędrujący połysk (uSweep), proceduralne mikrofaktury (tynk, kostka brukowa,
+// blacha trapezowa, papa z pasami, żwir, piasek, siatka ogrodzeniowa) oraz cienie kontaktowe (AO).
 import * as THREE from 'three';
 
 export const shared = {
@@ -34,8 +35,7 @@ float smFbm(vec2 p){
  * Dokleja do materiału fizycznego: odsłanianie (skan), pas srebrnego połysku,
  * cienie kontaktowe przy gruncie i proceduralną mikrofakturę powierzchni.
  *
- * opts.mode: 'none' | 'facade' | 'roof' | 'asphalt' | 'grass' | 'foliage' | 'concrete' | 'field'
- * opts.aoHeight: wysokość zanikania cienia kontaktowego przy gruncie [m]
+ * opts.mode: 'none' | 'facade' | 'roof' | 'asphalt' | 'grass' | 'foliage' | 'concrete' | 'pavers' | 'gravel' | 'corrugated' | 'sand' | 'field'
  */
 export function patchMaterial(mat, opts = {}) {
   const {
@@ -83,80 +83,126 @@ export function patchMaterial(mat, opts = {}) {
         {
           vec3 an = abs(smN);
           vec2 fuv = an.x > an.z ? vWPos.zy : vWPos.xy;
-          float plaster = smFbm(fuv * 1.4) * 0.11 - 0.055;
-          // subtelne spoiny płyt elewacyjnych i gzymsy międzykondygnacyjne
-          float hSeam = smoothstep(0.06, 0.0, abs(fract((vWPos.y - 0.95) / 2.85) - 0.5) * 2.0 - 0.96);
-          float vSeam = smoothstep(0.05, 0.0, abs(fract(fuv.x / 3.0) - 0.5) * 2.0 - 0.975) * step(0.95, vWPos.y);
-          // ciemniejszy tynk cokołu (piwnica)
-          float plinthBand = 1.0 - smoothstep(0.82, 1.02, vWPos.y);
-          float seamDark = max(hSeam * 0.14, vSeam * 0.08);
+          float plaster = smFbm(fuv * 1.8) * 0.10 - 0.05;
+          // 3 kondygnacje mieszkalne po 2.75m nad cokołem 1.05m
+          float hSeam = smoothstep(0.05, 0.0, abs(fract((vWPos.y - 1.05) / 2.75) - 0.5) * 2.0 - 0.965) * step(1.05, vWPos.y);
+          float vSeam = smoothstep(0.045, 0.0, abs(fract(fuv.x / 3.1) - 0.5) * 2.0 - 0.978) * step(1.05, vWPos.y);
+          // delikatne zacieki / patyna pod okapem attyki
+          float topStreak = smoothstep(9.0, 9.75, vWPos.y) * (0.06 + 0.07 * smNoise(vec2(fuv.x * 2.4, vWPos.y * 0.8)));
+          // ciemniejszy tynk mozaikowy cokołu piwnicznego (0..1.05 m)
+          float plinthBand = 1.0 - smoothstep(0.98, 1.07, vWPos.y);
+          float seamDark = max(hSeam * 0.12, vSeam * 0.07) + topStreak;
           diffuseColor.rgb *= (1.0 + plaster - seamDark);
-          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.56, plinthBand * step(an.y, 0.4));
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.42, plinthBand * step(an.y, 0.4));
         }
       `;
       roughMod = /* glsl */ `
         {
-          float g = smNoise(vWPos.xz * 2.2 + vWPos.y * 1.7);
-          roughnessFactor = clamp(roughnessFactor + (g - 0.5) * 0.14, 0.12, 0.92);
+          float g = smNoise(vWPos.xz * 2.6 + vWPos.y * 2.0);
+          float plinthR = (1.0 - smoothstep(0.98, 1.07, vWPos.y)) * 0.22;
+          roughnessFactor = clamp(roughnessFactor + (g - 0.5) * 0.15 + plinthR, 0.14, 0.94);
         }
       `;
     } else if (mode === 'roof') {
       colorMod = /* glsl */ `
         {
           float felt = smFbm(vWPos.xz * 0.55);
-          float strips = smoothstep(0.92, 1.0, abs(fract(vWPos.x * 0.5) - 0.5) * 2.0);
-          diffuseColor.rgb *= 0.86 + felt * 0.24 - strips * 0.1;
+          // pasy papy termozgrzewalnej co ~1.0 m + zróżnicowanie łat na boksach garażowych
+          float roll = smoothstep(0.90, 1.0, abs(fract(dot(vWPos.xz, vec2(0.982, 0.187))) - 0.5) * 2.0);
+          float bayPatch = smHash(floor(vWPos.xz * vec2(0.16, 0.31))) * 0.16 - 0.08;
+          diffuseColor.rgb *= 0.86 + felt * 0.24 + bayPatch - roll * 0.11;
         }
       `;
       roughMod = /* glsl */ `
-        roughnessFactor = clamp(roughnessFactor + (smFbm(vWPos.xz * 0.8) - 0.5) * 0.25, 0.25, 0.95);
+        roughnessFactor = clamp(roughnessFactor + (smFbm(vWPos.xz * 0.9) - 0.5) * 0.26, 0.28, 0.96);
       `;
     } else if (mode === 'asphalt') {
       colorMod = /* glsl */ `
         {
-          float grit = smNoise(vWPos.xz * 3.8) * 0.14 + smFbm(vWPos.xz * 0.22) * 0.16;
+          float grit = smNoise(vWPos.xz * 4.5) * 0.14 + smFbm(vWPos.xz * 0.24) * 0.17;
           diffuseColor.rgb *= 0.84 + grit;
         }
       `;
       roughMod = /* glsl */ `
-        roughnessFactor = clamp(roughnessFactor + (smFbm(vWPos.xz * 0.35) - 0.5) * 0.22, 0.42, 0.96);
+        roughnessFactor = clamp(roughnessFactor + (smFbm(vWPos.xz * 0.38) - 0.5) * 0.24, 0.40, 0.96);
       `;
     } else if (mode === 'concrete') {
       colorMod = /* glsl */ `
         {
-          float slab = smFbm(vWPos.xz * 0.7);
+          float slab = smFbm(vWPos.xz * 0.75);
+          vec2 ruv = vec2(dot(vWPos.xz, vec2(0.982, 0.187)), dot(vWPos.xz, vec2(-0.187, 0.982)));
           float joint = max(
-            smoothstep(0.95, 1.0, abs(fract(vWPos.x / 2.4) - 0.5) * 2.0),
-            smoothstep(0.95, 1.0, abs(fract(vWPos.z / 2.4) - 0.5) * 2.0)
+            smoothstep(0.94, 1.0, abs(fract(ruv.x / 2.6) - 0.5) * 2.0),
+            smoothstep(0.94, 1.0, abs(fract(ruv.y / 2.6) - 0.5) * 2.0)
           );
-          diffuseColor.rgb *= 0.88 + slab * 0.2 - joint * 0.14;
+          diffuseColor.rgb *= 0.88 + slab * 0.22 - joint * 0.16;
+        }
+      `;
+    } else if (mode === 'pavers') {
+      colorMod = /* glsl */ `
+        {
+          vec2 puv = vWPos.xz * 4.5;
+          vec2 row = floor(puv);
+          puv.x += mod(row.y, 2.0) * 0.5;
+          vec2 f = abs(fract(puv) - 0.5) * 2.0;
+          float seam = smoothstep(0.82, 0.98, max(f.x, f.y));
+          float tone = smHash(floor(puv)) * 0.14 - 0.07;
+          diffuseColor.rgb *= (0.94 + tone) * (1.0 - seam * 0.22);
+        }
+      `;
+    } else if (mode === 'gravel') {
+      colorMod = /* glsl */ `
+        {
+          float pebbles = smNoise(vWPos.xz * 9.5) * 0.22 + smFbm(vWPos.xz * 0.65) * 0.18;
+          diffuseColor.rgb *= 0.80 + pebbles;
+        }
+      `;
+      roughMod = /* glsl */ `
+        roughnessFactor = clamp(roughnessFactor + (smNoise(vWPos.xz * 7.0) - 0.5) * 0.2, 0.55, 0.98);
+      `;
+    } else if (mode === 'corrugated') {
+      colorMod = /* glsl */ `
+        {
+          vec3 an = abs(smN);
+          float coord = an.y > 0.7 ? dot(vWPos.xz, vec2(0.982, 0.187)) : (an.x > an.z ? vWPos.z : vWPos.x);
+          float rib = sin(coord * 42.0) * 0.14;
+          diffuseColor.rgb *= 0.94 + rib;
+        }
+      `;
+    } else if (mode === 'sand') {
+      colorMod = /* glsl */ `
+        {
+          float grain = smNoise(vWPos.xz * 12.0) * 0.12 + smFbm(vWPos.xz * 1.3) * 0.18;
+          diffuseColor.rgb *= 0.88 + grain;
         }
       `;
     } else if (mode === 'grass') {
       colorMod = /* glsl */ `
         {
-          float turf = smFbm(vWPos.xz * 0.18) * 0.34 + smNoise(vWPos.xz * 1.6) * 0.12;
-          diffuseColor.rgb *= 0.76 + turf;
+          float turf = smFbm(vWPos.xz * 0.22) * 0.34 + smNoise(vWPos.xz * 1.9) * 0.13;
+          float micro = smNoise(vWPos.xz * 7.5) * 0.07;
+          diffuseColor.rgb *= 0.74 + turf + micro;
         }
       `;
     } else if (mode === 'field') {
       colorMod = /* glsl */ `
         {
-          float furrow = smoothstep(0.32, 0.52, abs(fract(dot(vWPos.xz, vec2(0.38, 0.92)) / 2.4) - 0.5) * 2.0);
-          float patchN = smFbm(vWPos.xz * 0.045);
+          float furrow = smoothstep(0.32, 0.52, abs(fract(dot(vWPos.xz, vec2(0.38, 0.92)) / 2.2) - 0.5) * 2.0);
+          float patchN = smFbm(vWPos.xz * 0.05);
           diffuseColor.rgb *= (0.72 + 0.24 * furrow) * (0.82 + 0.32 * patchN);
         }
       `;
     } else if (mode === 'foliage') {
       colorMod = /* glsl */ `
         {
-          float leaf = smFbm(vWPos.xz * 0.95 + vWPos.y * 0.7);
-          float topBoost = smoothstep(2.0, 14.0, vWPos.y) * 0.35 + max(0.0, smN.y) * 0.28;
-          diffuseColor.rgb *= 0.62 + leaf * 0.42 + topBoost;
+          float leaf = smFbm(vWPos.xz * 1.25 + vWPos.y * 0.95);
+          float fine = smNoise(vWPos.xz * 4.8 + vWPos.y * 4.2) * 0.16;
+          float topBoost = smoothstep(1.5, 13.5, vWPos.y) * 0.32 + max(0.0, smN.y) * 0.28;
+          diffuseColor.rgb *= 0.58 + leaf * 0.42 + fine + topBoost;
         }
       `;
       roughMod = /* glsl */ `
-        roughnessFactor = clamp(roughnessFactor + (smNoise(vWPos.xz * 2.1) - 0.5) * 0.22, 0.22, 0.85);
+        roughnessFactor = clamp(roughnessFactor + (smNoise(vWPos.xz * 2.8) - 0.5) * 0.22, 0.22, 0.86);
       `;
     }
 
@@ -208,8 +254,59 @@ export function patchMaterial(mat, opts = {}) {
         }`
       );
   };
-  mat.customProgramCacheKey = () => `sm-v2-${mode}-${sweep}-${rim}-${aoHeight}-${aoStrength}`;
+  mat.customProgramCacheKey = () => `sm-v3-${mode}-${sweep}-${rim}-${aoHeight}-${aoStrength}`;
   return mat;
+}
+
+// Antyaliasowana stalowa siatka ogrodzeniowa (oczka rombowe jak w ogrodzeniu przy parkingu na Street View!)
+export function wireMeshMaterial() {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    uniforms: { ...shared },
+    vertexShader: /* glsl */ `
+      varying vec3 vWPos;
+      varying vec2 vUv;
+      varying float vViewDist;
+      void main(){
+        vUv = uv;
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWPos = wp.xyz;
+        vec4 mv = viewMatrix * wp;
+        vViewDist = -mv.z;
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform float uReveal; uniform float uSweep; uniform vec2 uOrigin;
+      varying vec3 vWPos; varying vec2 vUv; varying float vViewDist;
+      void main(){
+        float d = length(vWPos.xz - uOrigin);
+        float cut = (uReveal - d) * 0.55;
+        if (vWPos.y > cut) discard;
+
+        // Oczka siatki plecionej ~6.5 cm z automatycznym wygładzaniem w oddali (brak mory!)
+        float along = vUv.x;
+        float up = vUv.y;
+        vec2 dia = vec2(along + up, along - up) * 11.5;
+        vec2 g = abs(fract(dia) - 0.5);
+        vec2 fw = fwidth(dia) * 1.35 + 0.001;
+        float w1 = 1.0 - smoothstep(0.055, 0.055 + fw.x, g.x);
+        float w2 = 1.0 - smoothstep(0.055, 0.055 + fw.y, g.y);
+        float wire = max(w1, w2);
+        float farFade = smoothstep(22.0, 95.0, vViewDist);
+        float alpha = mix(wire * 0.72, 0.16, farFade);
+        if (alpha < 0.03) discard;
+
+        float s = dot(vWPos.xz, vec2(0.857, 0.514)) - uSweep;
+        float sweep = exp(-s * s / 55.0);
+        float rim = 1.0 - smoothstep(0.0, 0.8, cut - vWPos.y);
+        vec3 col = vec3(0.76, 0.80, 0.86) * (0.75 + sweep * 1.1) + vec3(rim * 1.2);
+        gl_FragColor = vec4(col, alpha);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  });
 }
 
 // Materiał cieni z tym samym skanem: cień pojawia się razem z bryłą.
@@ -234,12 +331,12 @@ export function revealDepthMaterial() {
       .replace('#include <common>', '#include <common>\nuniform float uReveal; uniform vec2 uOrigin; varying vec3 vWPos;')
       .replace('void main() {', 'void main() {\n if (vWPos.y > (uReveal - length(vWPos.xz - uOrigin)) * 0.55) discard;');
   };
-  m.customProgramCacheKey = () => 'sm-depth-v2';
+  m.customProgramCacheKey = () => 'sm-depth-v3';
   return m;
 }
 
 // Subtelny rysunek krawędzi architektonicznych (pojawia się tuż przed bryłą podczas skanu).
-export function edgeMaterial(opacity = 0.2) {
+export function edgeMaterial(opacity = 0.18) {
   return new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,

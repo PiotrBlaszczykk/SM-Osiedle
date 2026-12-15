@@ -1,4 +1,4 @@
-// Renderer, światło studyjne, przelot kamery sterowany przewijaniem, postprocessing.
+// Renderer, światło studyjne o wysokiej rozdzielczości cieni, przelot kamery dopasowany do prawdziwego układu 3D i postprocessing.
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
@@ -6,11 +6,11 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { buildEstate, PLINTH } from './estate.js';
-import { createCarParts } from './furniture.js';
+import { createVehicleVariants } from './furniture.js';
 import { shared } from './shaders.js';
 
 const FinalShader = {
-  uniforms: { tDiffuse: { value: null }, uTime: { value: 0 }, uGrain: { value: 0.036 }, uVignette: { value: 1.0 } },
+  uniforms: { tDiffuse: { value: null }, uTime: { value: 0 }, uGrain: { value: 0.032 }, uVignette: { value: 1.0 } },
   vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
   fragmentShader: /* glsl */ `
     uniform sampler2D tDiffuse; uniform float uTime; uniform float uGrain; uniform float uVignette;
@@ -19,15 +19,15 @@ const FinalShader = {
     void main(){
       vec2 c = vUv - 0.5;
       float r2 = dot(c, c);
-      vec2 off = c * r2 * 0.01;
+      vec2 off = c * r2 * 0.009;
       vec3 col;
       col.r = texture2D(tDiffuse, vUv + off).r;
       col.g = texture2D(tDiffuse, vUv).g;
       col.b = texture2D(tDiffuse, vUv - off).b;
-      // monochromatyczna czerń i chłodne srebro
+      // monochromatyczna głęboka czerń i chłodne polerowane srebro
       float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
       col = mix(col, vec3(l) * vec3(0.97, 0.99, 1.03), 0.88);
-      col *= 1.0 - smoothstep(0.2, 0.78, r2 * 1.55) * 0.52 * uVignette;
+      col *= 1.0 - smoothstep(0.2, 0.78, r2 * 1.55) * 0.50 * uVignette;
       col += (h(vUv * 1000.0 + fract(uTime) * 100.0) - 0.5) * uGrain;
       gl_FragColor = vec4(col, 1.0);
     }`,
@@ -69,7 +69,7 @@ export function createWorld(canvas, { quality = 'high', reducedMotion = false } 
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x000000);
-  scene.fog = new THREE.FogExp2(0x000000, 0.00085);
+  scene.fog = new THREE.FogExp2(0x000000, 0.00082);
   scene.environment = softboxEnvironment(renderer);
 
   const camera = new THREE.PerspectiveCamera(38, window.innerWidth / window.innerHeight, 0.3, 4000);
@@ -81,46 +81,44 @@ export function createWorld(canvas, { quality = 'high', reducedMotion = false } 
   const C = new THREE.Vector3(L.estateCenter[0], 0, L.estateCenter[1]);
   shared.uOrigin.value.set(C.x, C.z);
 
-  // Oświetlenie studyjne (ostre modelowanie balkonów, wnęk i koron drzew)
-  scene.add(new THREE.HemisphereLight(0xe4ecff, 0x050608, 0.4));
-  const sun = new THREE.DirectionalLight(0xffffff, 2.75);
-  sun.position.set(C.x - 165, 185, C.z - 125);
+  // Oświetlenie studyjne (głębokie cienie w 1.2m wnękach loggii, pod daszkami klatek, na ramach ogrodzeń i huśtawkach)
+  scene.add(new THREE.HemisphereLight(0xe4ecff, 0x050608, 0.42));
+  const sun = new THREE.DirectionalLight(0xffffff, 2.85);
+  sun.position.set(C.x - 155, 175, C.z - 115);
   sun.target.position.copy(C);
   sun.castShadow = true;
   sun.shadow.mapSize.setScalar(isLow ? 2048 : 4096);
   const sc = sun.shadow.camera;
-  sc.left = -230; sc.right = 230; sc.top = 230; sc.bottom = -230; sc.near = 10; sc.far = 620;
-  sun.shadow.bias = -0.00035;
-  sun.shadow.normalBias = 0.25;
+  sc.left = -195; sc.right = 195; sc.top = 195; sc.bottom = -195; sc.near = 10; sc.far = 560;
+  sun.shadow.bias = -0.00028;
+  sun.shadow.normalBias = 0.14;
   scene.add(sun, sun.target);
 
-  const rimLight = new THREE.DirectionalLight(0xcfd9ff, 1.25);
-  rimLight.position.set(C.x + 210, 78, C.z + 225);
+  const rimLight = new THREE.DirectionalLight(0xcfd9ff, 1.28);
+  rimLight.position.set(C.x + 210, 76, C.z + 220);
   scene.add(rimLight);
 
-  // Ruchome auta na DK45
-  const cars = buildCars(L.roads, isLow ? 4 : 8);
+  // Ruchome auta i dostawczaki na DK45
+  const cars = buildCars(L.roads, isLow ? 4 : 9);
   scene.add(cars.group);
 
   // Pył świetlny
   const dust = buildDust(C, isLow ? 500 : 1200);
   scene.add(dust.points);
 
-  // ---------- trasa przelotu ----------
-  const gap = L.gaps[Math.min(1, L.gaps.length - 1)] || { north: [C.x, C.z - 50], south: [C.x, C.z + 30] };
+  // ---------- trasa przelotu kamery (dopasowana do prawdziwych 3-kondygnacyjnych bloków i otwartego placu zabaw) ----------
+  const gap = L.gaps[1] || L.gaps[0] || { north: [C.x, C.z - 35], south: [C.x, C.z + 20] };
   const gMid = [(gap.north[0] + gap.south[0]) / 2, (gap.north[1] + gap.south[1]) / 2];
-  const pg = L.playground;
-  const lane = [...L.lanes].sort((a, b) => Math.abs(a.x - pg[0]) - Math.abs(b.x - pg[0]))[0] || { x: C.x, z0: C.z + 50, z1: C.z + 110 };
   const V = (x, y, z) => new THREE.Vector3(x, y, z);
 
   const keys = [
-    { pos: V(C.x - 230, 182, C.z + 288), look: V(C.x + 12, 0, C.z + 8), shift: 0.14 }, // Start: cała makieta
-    { pos: V(C.x - 150, 82, C.z - 142), look: V(C.x + 6, 4, C.z + 4), shift: 0.17 }, // O nas: bloki z lotu ptaka
-    { pos: V(gap.north[0] - 3, 14.5, gap.north[1] - 54), look: V(gap.north[0], 6.5, gap.north[1] + 8), shift: -0.15 }, // Osiedle: podejście
-    { pos: V(gMid[0], 7.2, gMid[1] - 7), look: V(gap.south[0], 4.5, gap.south[1] + 34), shift: 0.06 }, // Między blokami (balkony + wejścia!)
-    { pos: V(pg[0] - 16, 7.2, pg[1] - 15), look: V(pg[0] + 0.5, 1.0, pg[1] + 0.5), shift: 0 }, // Plac zabaw
-    { pos: V(lane.x, 3.8, lane.z0 + (lane.z1 - lane.z0) * 0.36), look: V(lane.x + 0.4, 2.0, lane.z1 + 26), shift: -0.12 }, // Między garażami
-    { pos: V(C.x + 170, 142, C.z + 245), look: V(C.x, 2, C.z - 5), shift: 0 }, // Kontakt: odlot
+    { pos: V(C.x - 220, 172, C.z + 278), look: V(C.x + 12, 0, C.z + 8), shift: 0.14 },            // Start: cała makieta (Petra, 4 bloki, skwer, garaże, Osiedle 14, Dino)
+    { pos: V(C.x - 138, 74, C.z - 132), look: V(C.x + 8, 3.5, C.z + 4), shift: 0.17 },            // O nas: panorama od północy
+    { pos: V(gap.north[0] - 2.5, 11.4, gap.north[1] - 44), look: V(gap.north[0] + 1, 4.8, gap.north[1] + 12), shift: -0.14 }, // Osiedle: nad siatką ogrodzenia, autami i słupami ŻN
+    { pos: V(gMid[0] + 0.4, 5.6, gMid[1] - 7), look: V(gap.south[0] + 0.8, 3.8, gap.south[1] + 28), shift: 0.06 }, // Między blokami: głębokie loggie vs daszki klatek i tuje
+    { pos: V(3.0, 5.2, 39.2), look: V(22.5, 1.3, 40.6), shift: 0 },                               // Prawdziwy otwarty plac zabaw (huśtawki, zjeżdżalnia, piaskownica, ważka, alejki V)
+    { pos: V(-28.6, 3.3, 56.5), look: V(-31.6, 1.7, 98.0), shift: -0.12 },                        // Aleja między rzędami garaży (blacha trapezowa, uchylony boks, zaparkowane auto)
+    { pos: V(C.x + 158, 128, C.z + 228), look: V(C.x + 4, 2, C.z + 10), shift: 0 },               // Kontakt: odlot znad 2-kondygnacyjnej siedziby Osiedle 14 i Dino
   ];
   const posCurve = new THREE.CatmullRomCurve3(keys.map((k) => k.pos), false, 'centripetal', 0.5);
   const lookCurve = new THREE.CatmullRomCurve3(keys.map((k) => k.look), false, 'centripetal', 0.5);
@@ -131,7 +129,7 @@ export function createWorld(canvas, { quality = 'high', reducedMotion = false } 
   const rt = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: isLow ? 0 : 4 });
   const composer = new EffectComposer(renderer, rt);
   composer.addPass(new RenderPass(scene, camera));
-  const bloom = new UnrealBloomPass(new THREE.Vector2(size.x / 2, size.y / 2), 0.48, 0.62, 0.85);
+  const bloom = new UnrealBloomPass(new THREE.Vector2(size.x / 2, size.y / 2), 0.46, 0.60, 0.86);
   composer.addPass(bloom);
   composer.addPass(new OutputPass());
   const finalPass = new ShaderPass(FinalShader);
@@ -223,13 +221,12 @@ export function createWorld(canvas, { quality = 'high', reducedMotion = false } 
     camera,
     layout: L,
     keysCount: N,
-    center: C,
     start() {
       startMs = lastMs = performance.now();
       requestAnimationFrame(frame);
     },
     setPath(t) {
-      pathT = THREE.MathUtils.clamp(t, 0, N - 1);
+      pathT = t;
     },
     setIntro(v) {
       intro = v;
@@ -279,27 +276,30 @@ function buildCars(roads, count) {
     return { x: x1 + (x2 - x1) * f, z: z1 + (z2 - z1) * f, a: Math.atan2(z2 - z1, x2 - x1) };
   };
 
-  const { bodyGeo, cabGeo, wheelGeo } = createCarParts();
+  const variants = createVehicleVariants();
+  const vList = [variants.hatch, variants.wagon, variants.hatch, variants.van];
   const body = new THREE.MeshPhysicalMaterial({ color: 0xd9dce2, metalness: 1, roughness: 0.14, clearcoat: 1 });
   const glass = new THREE.MeshPhysicalMaterial({ color: 0x050609, metalness: 1, roughness: 0.04, clearcoat: 1 });
   const tire = new THREE.MeshStandardMaterial({ color: 0x111216, roughness: 0.9, metalness: 0.1 });
   const lamp = new THREE.MeshBasicMaterial({ color: new THREE.Color().setScalar(5.5), toneMapped: false });
   const tail = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.5, 1.5, 1.6), toneMapped: false });
-  const lampGeo = new THREE.SphereGeometry(0.12, 8, 8);
+  const lampGeo = new THREE.SphereGeometry(0.11, 8, 8);
 
   const list = [];
   for (let i = 0; i < count; i++) {
+    const vg = vList[i % vList.length];
     const car = new THREE.Group();
-    const b = new THREE.Mesh(bodyGeo, body);
+    const b = new THREE.Mesh(vg.bodyGeo, body);
     b.castShadow = true;
-    const c = new THREE.Mesh(cabGeo, glass);
-    const w = new THREE.Mesh(wheelGeo, tire);
+    const c = new THREE.Mesh(vg.cabGeo, glass);
+    const w = new THREE.Mesh(vg.wheelGeo, tire);
     car.add(b, c, w);
+    const frontX = i % 4 === 3 ? 2.55 : 2.15;
     for (const z of [-0.62, 0.62]) {
       const l = new THREE.Mesh(lampGeo, lamp);
-      l.position.set(2.24, 0.58, z);
+      l.position.set(frontX, 0.56, z);
       const tl = new THREE.Mesh(lampGeo, tail);
-      tl.position.set(-2.24, 0.62, z);
+      tl.position.set(-frontX, 0.60, z);
       tl.scale.setScalar(0.7);
       car.add(l, tl);
     }

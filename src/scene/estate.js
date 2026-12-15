@@ -1,7 +1,10 @@
-// Składa całą realistyczną, czarno-srebrną makietę osiedla z danych OpenStreetMap (src/data/estate.json).
+// Składa kompletną, w 100% wierną terenowi czarno-srebrną makietę 3D osiedla w Lasowicach Wielkich
+// na podstawie danych OpenStreetMap (src/data/estate.json) oraz geodezyjnej warstwy BDOT500 / GESUT / Orto / Street View (src/data/surveyDetail.js).
+
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import data from '../data/estate.json';
+import { UNIFIED_BLOCKS, SURVEYED_TREES } from '../data/surveyDetail.js';
 import { patchMaterial } from './shaders.js';
 import { buildArchitecture } from './architecture.js';
 import { buildTrees } from './trees.js';
@@ -61,7 +64,7 @@ function ribbon(pts, width, y) {
   const L = pts.length;
   const off = pts.map((p, i) => {
     const a = pts[Math.max(0, i - 1)], b = pts[Math.min(L - 1, i + 1)];
-    let dx = b[0] - a[0], dz = b[1] - a[1];
+    const dx = b[0] - a[0], dz = b[1] - a[1];
     const len = Math.hypot(dx, dz) || 1;
     return [(-dz / len) * hw, (dx / len) * hw];
   });
@@ -95,73 +98,60 @@ function pointInPoly(x, z, r) {
   return inside;
 }
 
-function classify() {
-  const blocks = [], garages = [], houses = [], other = [];
+export function buildEstate({ quality = 'high' } = {}) {
+  const root = new THREE.Group();
+
+  const allBuildings = [];
   for (const b of data.buildings) {
     const r = ring(b.pts);
     if (r.length < 3) continue;
     const [cx, cz] = centroid(r);
     if (!inPlinth(cx, cz, 6)) continue;
-    const item = { ...b, r, cx, cz, area: polyArea(r), o: obb(r) };
-    const inEstate = cx > -75 && cx < 75 && cz > -70 && cz < 45;
-    const inGarages = cx > -75 && cx < 60 && cz >= 45 && cz < 130;
-    if (b.kind === 'residential' && inEstate && item.area > 120) blocks.push(item);
-    else if (inGarages && b.kind !== 'residential' && item.o.d < 12) garages.push(item);
-    else if (b.kind === 'supermarket' || item.area > 500) other.push(item);
-    else houses.push(item);
+    allBuildings.push({ ...b, r, cx, cz, area: polyArea(r), o: obb(r) });
   }
-  return { blocks, garages, houses, other };
-}
 
-function groupBlocks(segs) {
-  const sorted = [...segs].sort((a, b) => a.cx - b.cx);
-  const groups = [];
-  for (const s of sorted) {
-    const g = groups.find((g) => Math.abs(g.cx - s.cx) < 9);
-    if (g) { g.segs.push(s); g.cx = g.segs.reduce((a, b) => a + b.cx, 0) / g.segs.length; }
-    else groups.push({ cx: s.cx, segs: [s] });
-  }
-  return groups.map((g) => {
-    const pts = g.segs.flatMap((s) => s.r);
-    const n = g.segs.reduce((a, b) => (b.cz < a.cz ? b : a));
-    const s = g.segs.reduce((a, b) => (b.cz > a.cz ? b : a));
+  // Dokładne 3 rzędy garaży posortowane od zachodu do wschodu (bez mylenia z Osiedlem 14!)
+  const GARAGE_IDS = new Set([426005238, 426005206, 426005249]);
+  const garageRows = allBuildings.filter((b) => GARAGE_IDS.has(b.id)).sort((a, b) => a.cx - b.cx);
+
+  // Geometria 4 bloków z UNIFIED_BLOCKS do wyznaczenia korytarzy przelotu kamery
+  const blockLines = UNIFIED_BLOCKS.map((blk) => {
+    const xs = blk.ring.map((p) => p[0]);
+    const zs = blk.ring.map((p) => p[1]);
+    const cx = xs.reduce((a, b) => a + b, 0) / xs.length;
+    const northX = (blk.ring[1][0] + blk.ring[2][0]) / 2;
+    const northZ = (blk.ring[1][1] + blk.ring[2][1]) / 2;
+    const southX = (blk.ring[6][0] + blk.ring[7][0]) / 2;
+    const southZ = (blk.ring[6][1] + blk.ring[7][1]) / 2;
     return {
-      cx: g.cx,
-      minZ: Math.min(...pts.map((p) => p[1])),
-      maxZ: Math.max(...pts.map((p) => p[1])),
-      north: [n.cx, Math.min(...n.r.map((p) => p[1]))],
-      south: [s.cx, Math.max(...s.r.map((p) => p[1]))],
+      cx,
+      minZ: Math.min(...zs),
+      maxZ: Math.max(...zs),
+      north: [northX, northZ],
+      south: [southX, southZ],
     };
   });
-}
 
-export function buildEstate({ quality = 'high' } = {}) {
-  const root = new THREE.Group();
-  const { blocks, garages, houses, other } = classify();
-
-  const blockLines = groupBlocks(blocks);
-  const garageRows = [...garages].filter((g) => g.area > 120).sort((a, b) => a.cx - b.cx);
   const gMinZ = Math.min(...garageRows.flatMap((g) => g.r.map((p) => p[1])));
   const gMaxZ = Math.max(...garageRows.flatMap((g) => g.r.map((p) => p[1])));
-  const bMaxZ = Math.max(...blockLines.map((b) => b.maxZ));
 
   const lanes = [];
   for (let i = 0; i < garageRows.length - 1; i++) {
     const a = garageRows[i], b = garageRows[i + 1];
-    const gap = b.cx - a.cx - (a.o.d + b.o.d) / 2;
-    if (gap > 6) lanes.push({ x: (a.cx + b.cx) / 2, z0: gMinZ, z1: gMaxZ, gap });
+    lanes.push({ x: (a.cx + b.cx) / 2, z0: gMinZ, z1: gMaxZ, gap: b.cx - a.cx });
   }
+
   const gaps = [];
   for (let i = 0; i < blockLines.length - 1; i++) {
     const a = blockLines[i], b = blockLines[i + 1];
     gaps.push({
-      north: [(a.north[0] + b.north[0]) / 2, Math.min(a.minZ, b.minZ)],
-      south: [(a.south[0] + b.south[0]) / 2, Math.max(a.maxZ, b.maxZ)],
+      north: [(a.north[0] + b.north[0]) / 2, (a.north[1] + b.north[1]) / 2],
+      south: [(a.south[0] + b.south[0]) / 2, (a.south[1] + b.south[1]) / 2],
     });
   }
 
-  // ---------- 1. Realistyczna architektura 3D ----------
-  const arch = buildArchitecture({ blocks, garages, houses, other, garageRows, quality });
+  // ---------- 1. Maksymalnie realistyczna architektura 3D ----------
+  const arch = buildArchitecture({ allBuildings, garageRows, quality });
   root.add(arch.group);
 
   // ---------- 2. Podstawa makiety (satynowy obsydian + polerowana srebrna krawędź) ----------
@@ -206,10 +196,12 @@ export function buildEstate({ quality = 'high' } = {}) {
     new THREE.Plane(new THREE.Vector3(0, 0, -1), PLINTH.cz + PLINTH.d / 2 - 2),
   ];
 
-  // ---------- 3. Drogi i parkingi (ziarnisty asfalt) ----------
-  const W = { primary: 8.2, secondary: 7.2, tertiary: 6.2, unclassified: 5.2, residential: 5.2, service: 3.8, track: 3.0, footway: 1.8, path: 1.5, cycleway: 2.0 };
+  // ---------- 3. Drogi publiczne i wewnętrzne ----------
+  const W = { primary: 8.4, secondary: 7.2, tertiary: 6.4, unclassified: 5.2, residential: 5.2, service: 4.2, track: 3.0, footway: 1.75, path: 1.45, cycleway: 2.0 };
   const roadGeos = [];
   for (const rd of data.roads) {
+    // Pomijamy przybliżone odcinki chodników OSM zastąpione dokładnymi chodnikami z BDOT500 w ESTATE_FOOTPATHS
+    if ([1023983320, 1023983322].includes(rd.id)) continue;
     const w = W[rd.kind] ?? 3;
     const y = rd.kind === 'primary' || rd.kind === 'secondary' ? 0.19 : w < 2 ? 0.13 : 0.16;
     roadGeos.push(ribbon(rd.pts, w, y));
@@ -254,11 +246,8 @@ export function buildEstate({ quality = 'high' } = {}) {
     root.add(fields);
   }
 
-  // ---------- 5. Realistyczne wielokoronowe drzewa i sosnowo-liściasty las ----------
+  // ---------- 5. Botanicznie wierne drzewa (las za DK45 + zinwentaryzowane drzewa, wierzby, brzozy, świerki i tuje) ----------
   const treePts = [];
-  const occupied = [...blocks, ...garages, ...houses, ...other];
-  const nearBuilding = (x, z) =>
-    occupied.some((b) => Math.abs(b.cx - x) < b.o.w / 2 + 5 && Math.abs(b.cz - z) < b.o.w / 2 + 5 && pointInPoly(x, z, b.r));
   const onRoad = (x, z) =>
     data.roads.some((rd) => {
       if (!['primary', 'secondary', 'tertiary', 'residential', 'unclassified', 'service'].includes(rd.kind)) return false;
@@ -271,8 +260,11 @@ export function buildEstate({ quality = 'high' } = {}) {
       return false;
     });
 
+  // Strefa zabudowy osiedla, w której występują wyłącznie prawdziwe, zinwentaryzowane drzewa (zero losowych drzew na podwórzach!)
+  const inBuiltEstate = (x, z) => x > -102 && x < 168 && z > -68 && z < 156;
+
   const rnd = rand(4242);
-  const spacing = quality === 'low' ? 11.5 : 8.5;
+  const spacing = quality === 'low' ? 11.0 : 8.2;
   for (const a of data.areas) {
     if (a.tags.landuse !== 'forest' && a.tags.natural !== 'wood') continue;
     const r = ring(a.pts);
@@ -282,43 +274,34 @@ export function buildEstate({ quality = 'high' } = {}) {
     for (let x = x0; x < x1; x += spacing) {
       for (let z = z0; z < z1; z += spacing) {
         const px = x + (rnd() - 0.5) * spacing * 0.92, pz = z + (rnd() - 0.5) * spacing * 0.92;
-        if (pointInPoly(px, pz, r) && inPlinth(px, pz, 5) && !onRoad(px, pz)) {
-          treePts.push([px, pz, 0.85 + rnd() * 0.55, rnd() > 0.48 ? 'pine' : 'deciduous']);
+        if (!inBuiltEstate(px, pz) && pointInPoly(px, pz, r) && inPlinth(px, pz, 5) && !onRoad(px, pz)) {
+          const rKind = rnd();
+          const sp = rKind > 0.48 ? 'pine' : rKind > 0.25 ? 'spruce' : rKind > 0.10 ? 'deciduous' : 'birch';
+          treePts.push([px, pz, 0.86 + rnd() * 0.52, sp]);
         }
       }
     }
   }
-  for (const [x, z] of data.trees) if (inPlinth(x, z, 4)) treePts.push([x, z, 0.85 + rnd() * 0.35, 'deciduous']);
 
-  // Szpalery i zieleń osiedlowa zgodne ze zdjęciem satelitarnym (północny pas przy parkingu, wschód przy ul. Osiedle, podwórka)
-  const estateTrees = [
-    [-58, -32], [-61, -4], [-57, 22], [-50, 38],
-    [68, -14], [71, 14], [66, 36],
-    [-22, 36], [2, 38], [46, 36],
-    [-16, -64], [4, -66], [24, -64], [42, -62],
-  ];
-  for (const [x, z] of estateTrees) {
-    if (!nearBuilding(x, z) && !onRoad(x, z)) treePts.push([x, z, 0.88 + rnd() * 0.25, 'deciduous']);
+  // Drzewa z OSM (aleja wzdłuż północnej drogi powiatowej i ul. Osiedle)
+  for (const [x, z] of data.trees) {
+    if (inPlinth(x, z, 4)) treePts.push([x, z, 0.94 + rnd() * 0.26, 'deciduous']);
+  }
+  // Dokładnie zinwentaryzowane wierzby płaczące, brzozy, świerki z BDOT500 oraz drzewa przy garażach i w ogrodach
+  for (const t of SURVEYED_TREES) {
+    if (inPlinth(t[0], t[1], 4)) treePts.push(t);
   }
 
   const trees = buildTrees(treePts, rnd);
   root.add(trees.group);
 
-  // ---------- 6. Plac zabaw ----------
-  const pgX = blockLines.length >= 4 ? (blockLines[2].south[0] + blockLines[3].south[0]) / 2 + 2 : 20;
-  const pgZ = (bMaxZ + gMinZ) / 2 + 4;
+  // ---------- 6. Prawdziwy otwarty trawiasty plac zabaw i skwer osiedlowy ----------
   const playground = buildPlayground();
-  playground.group.position.set(pgX, 0.11, pgZ);
-  playground.group.rotation.y = -0.18;
   root.add(playground.group);
 
-  // ---------- 7. Mała architektura (latarnie, zaparkowane auta, chodniki, krawężniki, ławki) ----------
+  // ---------- 7. Ogrodzenia z siatką, płoty betonowe, słupy ŻN z przewodami, komory, auta i chodniki ----------
   const furniture = buildFurniture({
-    blockLines,
-    gaps,
-    lanes,
     garageRows,
-    playground: [pgX, pgZ],
     roads: data.roads,
     plinth: PLINTH,
     quality,
@@ -329,12 +312,12 @@ export function buildEstate({ quality = 'high' } = {}) {
     blocks: blockLines,
     gaps,
     lanes,
-    playground: [pgX, pgZ],
+    playground: [20.5, 39.5],
     estateCenter: [
       blockLines.reduce((a, b) => a + b.cx, 0) / Math.max(1, blockLines.length),
       (blockLines[0]?.minZ + gMaxZ) / 2 || 20,
     ],
-    counts: { blocks: blockLines.length, segments: blocks.length, garageRows: garageRows.length, trees: treePts.length },
+    counts: { blocks: blockLines.length, segments: 12, garageRows: garageRows.length, trees: treePts.length },
     roads: data.roads,
   };
 
