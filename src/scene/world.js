@@ -115,8 +115,8 @@ export function createWorld(canvas, { quality = 'high', reducedMotion = false } 
     { pos: V(C.x - 220, 172, C.z + 278), look: V(C.x + 12, 0, C.z + 8), shift: 0.14 },            // Start: cała makieta (Petra, 4 bloki, skwer, garaże, Osiedle 14, Dino)
     { pos: V(C.x - 138, 74, C.z - 132), look: V(C.x + 8, 3.5, C.z + 4), shift: 0.17 },            // O nas: panorama od północy
     { pos: V(gap.north[0] - 2.5, 11.4, gap.north[1] - 44), look: V(gap.north[0] + 1, 4.8, gap.north[1] + 12), shift: -0.14 }, // Osiedle: nad siatką ogrodzenia, autami i słupami ŻN
-    { pos: V(gMid[0] + 0.4, 5.6, gMid[1] - 7), look: V(gap.south[0] + 0.8, 3.8, gap.south[1] + 28), shift: 0.06 }, // Między blokami: głębokie loggie vs daszki klatek i tuje
-    { pos: V(3.0, 5.2, 39.2), look: V(22.5, 1.3, 40.6), shift: 0 },                               // Prawdziwy otwarty plac zabaw (huśtawki, zjeżdżalnia, piaskownica, ważka, alejki V)
+    { pos: V(gMid[0] + 0.2, 4.9, gMid[1] - 7), look: V(gap.south[0] + 0.4, 3.4, gap.south[1] + 28), shift: 0.06 }, // Między blokami: głębokie loggie vs daszki klatek i tuje
+    { pos: V(-1.5, 6.8, 45.6), look: V(23.5, -1.4, 38.6), shift: 0 },                               // Prawdziwy otwarty plac zabaw (huśtawki, zjeżdżalnia, piaskownica, ważka, wierzby i alejki V ponad kartą!)
     { pos: V(-28.6, 3.3, 56.5), look: V(-31.6, 1.7, 98.0), shift: -0.12 },                        // Aleja między rzędami garaży (blacha trapezowa, uchylony boks, zaparkowane auto)
     { pos: V(C.x + 158, 128, C.z + 228), look: V(C.x + 4, 2, C.z + 10), shift: 0 },               // Kontakt: odlot znad 2-kondygnacyjnej siedziby Osiedle 14 i Dino
   ];

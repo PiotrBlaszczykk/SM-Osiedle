@@ -1,12 +1,6 @@
 // Geodezyjna warstwa detali terenowych 1:500 (BDOT500, GESUT, Ortofotomapa GUGiK + Google Street View 2026)
 // Wszystkie współrzędne [x, z] w metrach względem środka (50.87365 N, 18.20050 E), +X = Wschód, +Z = Południe.
 
-// Zespolone 10-wierzchołkowe obrysy 4 bloków mieszkalnych (3 kondygnacje + piwnica, ul. Osiedle 1-12).
-// Kolejność wierzchołków każdego bloku jest identyczna:
-// v[1]->v[2]: północna ściana szczytowa | v[2]->v[3], v[3]->v[4]: wschodnia elewacja seg. 1 i 2 (klatki)
-// v[4]->v[5]: uskok wschodni (~2.2m)    | v[5]->v[6]: wschodnia elewacja seg. 3 (klatka)
-// v[6]->v[7]: południowa ściana szczyt. | v[7]->v[8]: zachodnia elewacja seg. 3 (loggie)
-// v[8]->v[9]: uskok zachodni            | v[9]->v[0], v[0]->v[1]: zachodnia elewacja seg. 2 i 1 (loggie)
 export const UNIFIED_BLOCKS = [
   {
     name: 'A',
@@ -58,25 +52,17 @@ export const SPECIAL_OSM_IDS = new Set([
 ]);
 
 export const EXTRA_BUILDINGS = [
-  // Budynek gospodarczy w płn.-wsch. narożniku dziedzińca Petry (BDOT500: ib)
   { cx: -60.2, cz: 39.2, w: 7.4, d: 4.8, a: 0.21, eave: 3.1, roof: 'gable', pitch: 0.42 },
-  // Mały budynek techniczny na trawniku między Blokiem A i B (BDOT500: ib)
   { cx: -25.6, cz: 5.8, w: 3.3, d: 2.5, a: 0.19, eave: 2.4, roof: 'mono' },
-  // Biały kontener / domek gospodarczy przy zachodniej alejce skweru (Google Sat)
   { cx: -38.8, cz: 30.4, w: 3.7, d: 2.35, a: 1.76, eave: 2.45, roof: 'flat', bright: true },
-  // Murowana wiata śmietnikowa osiedla na północ od Osiedle 14 (BDOT500: sm)
   { cx: 32.2, cz: 79.4, w: 4.3, d: 3.2, a: 0.19, eave: 2.45, roof: 'trash_shelter' },
-  // Drewniana altanka w ogrodzie między ul. Osiedle a Dino (Street View)
   { cx: 93.8, cz: -6.2, w: 4.1, d: 3.1, a: 0.19, eave: 2.35, roof: 'gable', pitch: 0.32 },
-  // Budynki po wschodniej stronie ul. Osiedle naprzeciw skweru i garaży (BDOT500: ib + Orto)
   { cx: 69.5, cz: 58.6, w: 8.6, d: 5.8, a: 0.19, eave: 3.4, roof: 'gable', pitch: 0.36, bright: true },
   { cx: 63.2, cz: 66.8, w: 3.8, d: 3.2, a: 0.19, eave: 2.5, roof: 'mono', bright: true },
   { cx: 83.4, cz: 61.5, w: 6.4, d: 4.5, a: 0.19, eave: 2.9, roof: 'gable', pitch: 0.35 },
-  // Nowe domy jednorodzinne i garaże na południe od rzędów garaży (z = 124..142, Google Sat 2026)
   { cx: -32.5, cz: 126.8, w: 9.6, d: 8.0, a: 0.19, eave: 3.8, roof: 'flat' },
   { cx: -14.2, cz: 130.4, w: 11.4, d: 9.8, a: 0.19, eave: 5.2, roof: 'gable', pitch: 0.44, house: true },
   { cx: 3.6, cz: 136.6, w: 9.2, d: 6.4, a: 0.19, eave: 3.1, roof: 'mono', bright: true },
-  // Szklarnie na ogródkach działkowych (wschód i południe)
   { cx: 71.5, cz: 86.2, w: 5.4, d: 3.0, a: 0.19, eave: 2.1, roof: 'greenhouse' },
   { cx: 84.0, cz: 94.5, w: 4.8, d: 2.8, a: 0.19, eave: 2.1, roof: 'greenhouse' },
   { cx: 66.8, cz: 112.4, w: 5.2, d: 2.9, a: 0.19, eave: 2.1, roof: 'greenhouse' },
@@ -213,7 +199,9 @@ export const SURVEYED_TREES = [
 export const THUJA_ROWS = [
   { from: [-37.6, -34.0], to: [-39.6, -21.5], count: 7, h: 1.85 },
   { from: [-5.6, -21.5],  to: [-7.8, -9.5],   count: 7, h: 1.85 },
+  { from: [-8.2, 5.5],    to: [-9.8, 14.5],   count: 5, h: 1.65 },
   { from: [26.8, -21.0],  to: [24.6, -8.8],   count: 7, h: 1.90 },
+  { from: [23.8, 6.2],    to: [22.2, 15.2],   count: 5, h: 1.70 },
   { from: [56.2, -10.5],  to: [54.0, 1.5],    count: 6, h: 1.80 },
   { from: [146.2, -14.0], to: [135.2, 42.0],  count: 24, h: 2.25 },
   { from: [-23.5, 122.0], to: [10.5, 128.5],  count: 14, h: 1.95 },
@@ -243,22 +231,22 @@ export const PARKED_VEHICLES = [
   [41.5, -37.2, 1.38, 'wagon'],
   [45.0, -36.5, 1.36, 'hatch'],
   [48.4, -35.9, -1.75, 'hatch'],
-  [63.2, -16.5, -0.18, 'hatch'],
-  [61.0, -4.5, 2.95, 'wagon'],
-  [58.2, 10.2, -0.18, 'hatch'],
-  [56.4, 19.5, 2.96, 'hatch'],
-  [55.2, 25.8, -0.19, 'wagon'],
-  [-43.5, 53.5, -0.19, 'hatch'],
-  [-45.2, 62.5, 2.95, 'wagon'],
-  [-47.0, 72.0, -0.19, 'hatch'],
-  [-49.2, 83.5, 2.95, 'hatch'],
-  [-50.5, 90.2, -0.19, 'wagon'],
-  [-51.8, 96.8, -0.19, 'van'],
+  [65.0, -16.5, -0.18, 'hatch'],
+  [62.8, -4.5, 2.95, 'wagon'],
+  [60.2, 10.2, -0.18, 'hatch'],
+  [58.4, 19.5, 2.96, 'hatch'],
+  [57.2, 25.8, -0.19, 'wagon'],
+  [-44.6, 53.5, -0.19, 'hatch'],
+  [-46.2, 62.5, 2.95, 'wagon'],
+  [-48.0, 72.0, -0.19, 'hatch'],
+  [-50.2, 83.5, 2.95, 'hatch'],
+  [-51.5, 90.2, -0.19, 'wagon'],
+  [-52.8, 96.8, -0.19, 'van'],
   [-21.2, 50.2, 1.38, 'hatch'],
   [-18.2, 50.8, 1.38, 'hatch'],
   [-13.2, 51.8, -1.76, 'wagon'],
   [-10.4, 52.4, -1.76, 'hatch'],
-  [-25.4, 62.0, -0.19, 'hatch'],
+  [-25.7, 72.5, 1.38, 'wagon'],
   [121.8, 3.5, -0.19, 'van'],
   [120.2, 11.8, -0.19, 'wagon'],
   [118.4, 21.0, 2.95, 'hatch'],

@@ -21,10 +21,10 @@ import {
 } from '../data/surveyDetail.js';
 
 function strip(g) {
+  if (!g.attributes.normal) g.computeVertexNormals();
   const ng = g.index ? g.toNonIndexed() : g;
   const out = new THREE.BufferGeometry();
   out.setAttribute('position', ng.attributes.position);
-  if (!ng.attributes.normal) ng.computeVertexNormals();
   out.setAttribute('normal', ng.attributes.normal);
   return out;
 }
@@ -68,84 +68,101 @@ function ribbon(pts, width, y) {
   return g;
 }
 
-// 3 realistyczne sylwetki pojazdów (hatchback, kombi/SUV z relingami, wysoki furgon dostawczy)
+// 3 gładko wyprofilowane, realistyczne sylwetki pojazdów (hatchback, kombi/SUV z relingami, furgon dostawczy)
 export function createVehicleVariants() {
-  const buildVariant = ({ len, w, bodyH, cabBack, cabFront, cabTopFront, cabTopBack, cabH, hasRails, isVan }) => {
+  const buildVariant = ({ len, w, hoodX, winBotX, winTopX, roofBackX, tailX, hoodY, beltY, roofY, hasRails, isVan }) => {
     const bodyParts = [];
-    // Profilowany dół nadwozia + zderzaki + nadkola + lusterka boczne
-    const main = new THREE.BoxGeometry(len - 0.24, bodyH, w);
-    main.translate(0, 0.26 + bodyH / 2, 0);
-    bodyParts.push(strip(main));
 
-    const hoodSlope = new THREE.Shape();
-    hoodSlope.moveTo(cabFront - 0.05, 0.26);
-    hoodSlope.lineTo(len / 2, 0.28);
-    hoodSlope.lineTo(len / 2 - 0.08, 0.24 + bodyH * 0.86);
-    hoodSlope.lineTo(cabFront - 0.05, 0.26 + bodyH);
-    hoodSlope.closePath();
-    const nose = new THREE.ExtrudeGeometry(hoodSlope, { depth: w - 0.06, bevelEnabled: false });
-    nose.translate(0, 0, -(w - 0.06) / 2);
-    bodyParts.push(strip(nose));
+    const prof = new THREE.Shape();
+    const hl = len / 2;
+    prof.moveTo(-hl + 0.08, 0.24);
+    prof.lineTo(hl - 0.10, 0.23);
+    prof.quadraticCurveTo(hl + 0.04, 0.34, hl - 0.02, 0.56);
+    prof.quadraticCurveTo(hl - 0.12, hoodY, hoodX, beltY - 0.03);
+    prof.lineTo(winBotX, beltY);
+    prof.lineTo(winTopX, roofY);
+    prof.lineTo(roofBackX, roofY);
+    prof.lineTo(tailX, beltY + 0.02);
+    prof.quadraticCurveTo(-hl + 0.02, beltY - 0.10, -hl, 0.44);
+    prof.closePath();
 
-    const bmpF = new THREE.BoxGeometry(0.16, 0.28, w - 0.04);
-    bmpF.translate(len / 2 - 0.02, 0.36, 0);
-    const bmpR = new THREE.BoxGeometry(0.16, 0.30, w - 0.04);
-    bmpR.translate(-len / 2 + 0.02, 0.38, 0);
-    bodyParts.push(strip(bmpF), strip(bmpR));
+    const bodyW = w - 0.20;
+    const ext = new THREE.ExtrudeGeometry(prof, {
+      depth: bodyW,
+      bevelEnabled: true,
+      bevelThickness: 0.09,
+      bevelSize: 0.07,
+      bevelSegments: 3,
+      curveSegments: 8,
+    });
+    ext.computeVertexNormals();
+    ext.translate(0, 0, -bodyW / 2);
+    bodyParts.push(strip(ext));
 
-    // Lusterka boczne
     for (const sgn of [-1, 1]) {
-      const mir = new THREE.BoxGeometry(0.14, 0.11, 0.16);
-      mir.translate(cabTopFront + 0.16, 0.26 + bodyH + 0.08, sgn * (w / 2 + 0.07));
+      const mir = new THREE.SphereGeometry(0.09, 8, 6);
+      mir.scale(1.2, 0.75, 1.3);
+      mir.computeVertexNormals();
+      mir.translate(winBotX - 0.18, beltY + 0.06, sgn * (w / 2 + 0.04));
       bodyParts.push(strip(mir));
     }
 
-    // Dach + słupki lub zabudowa furgonu
-    if (isVan) {
-      const cargo = new THREE.BoxGeometry(cabTopFront - cabBack + 0.08, cabH, w - 0.04);
-      cargo.translate((cabTopFront + cabBack) / 2, 0.26 + bodyH + cabH / 2 - 0.02, 0);
-      bodyParts.push(strip(cargo));
-    } else {
-      const roof = new THREE.BoxGeometry(cabTopFront - cabTopBack, 0.07, w - 0.26);
-      roof.translate((cabTopFront + cabTopBack) / 2, 0.26 + bodyH + cabH - 0.02, 0);
-      bodyParts.push(strip(roof));
-      if (hasRails) {
-        for (const sgn of [-1, 1]) {
-          const rail = new THREE.BoxGeometry((cabTopFront - cabTopBack) * 0.86, 0.05, 0.04);
-          rail.translate((cabTopFront + cabTopBack) / 2 - 0.05, 0.26 + bodyH + cabH + 0.04, sgn * (w * 0.36));
-          bodyParts.push(strip(rail));
-        }
+    if (hasRails) {
+      for (const sgn of [-1, 1]) {
+        const rail = new THREE.BoxGeometry((winTopX - roofBackX) * 0.86, 0.04, 0.035);
+        rail.translate((winTopX + roofBackX) / 2, roofY + 0.085, sgn * (w * 0.34));
+        bodyParts.push(strip(rail));
       }
     }
 
-    // Przeszklona kabina (pochylona przednia i tylna szyba)
     const cabShape = new THREE.Shape();
-    cabShape.moveTo(isVan ? cabTopFront - 0.35 : cabBack, 0);
-    cabShape.lineTo(cabFront, 0);
-    cabShape.lineTo(cabTopFront, cabH);
-    cabShape.lineTo(isVan ? cabTopFront - 0.35 : cabTopBack, cabH);
+    const cBackBot = isVan ? winBotX - 0.95 : tailX + 0.12;
+    const cBackTop = isVan ? winTopX - 0.68 : roofBackX + 0.10;
+    cabShape.moveTo(cBackBot, beltY + 0.03);
+    cabShape.lineTo(winBotX - 0.05, beltY + 0.01);
+    cabShape.lineTo(winTopX - 0.04, roofY - 0.03);
+    cabShape.lineTo(cBackTop, roofY - 0.03);
     cabShape.closePath();
-    const cab = new THREE.ExtrudeGeometry(cabShape, { depth: w - 0.22, bevelEnabled: false });
-    cab.translate(0, 0.24 + bodyH, -(w - 0.22) / 2);
+    const cab = new THREE.ExtrudeGeometry(cabShape, {
+      depth: w - 0.13,
+      bevelEnabled: true,
+      bevelThickness: 0.03,
+      bevelSize: 0.02,
+      bevelSegments: 2,
+    });
+    cab.computeVertexNormals();
+    cab.translate(0, 0, -(w - 0.13) / 2);
 
-    // 4 koła z oponami i felgami
     const tireParts = [], rimParts = [];
     const wb = len * 0.31;
-    for (const [wx, wz] of [[wb, w / 2 - 0.08], [wb, -w / 2 + 0.08], [-wb, w / 2 - 0.08], [-wb, -w / 2 + 0.08]]) {
-      const t = new THREE.CylinderGeometry(0.32, 0.32, 0.22, 14);
+    for (const [wx, wz] of [[wb, w / 2 - 0.07], [wb, -w / 2 + 0.07], [-wb, w / 2 - 0.07], [-wb, -w / 2 + 0.07]]) {
+      const arch = new THREE.CylinderGeometry(0.36, 0.36, 0.24, 16);
+      arch.rotateX(Math.PI / 2);
+      arch.computeVertexNormals();
+      arch.translate(wx, 0.33, wz * 0.94);
+      tireParts.push(strip(arch));
+
+      const t = new THREE.CylinderGeometry(0.32, 0.32, 0.22, 18);
       t.rotateX(Math.PI / 2);
+      t.computeVertexNormals();
       t.translate(wx, 0.32, wz);
       tireParts.push(strip(t));
 
-      const r = new THREE.CylinderGeometry(0.20, 0.20, 0.235, 10);
+      const r = new THREE.CylinderGeometry(0.20, 0.20, 0.235, 14);
       r.rotateX(Math.PI / 2);
+      r.computeVertexNormals();
       r.translate(wx, 0.32, wz);
       rimParts.push(strip(r));
     }
-    // Grill przedni do ciemnych opon/detali
-    const grille = new THREE.BoxGeometry(0.06, 0.20, w * 0.56);
-    grille.translate(len / 2 + 0.04, 0.52, 0);
+    const grille = new THREE.BoxGeometry(0.06, 0.18, w * 0.54);
+    grille.translate(hl + 0.04, 0.44, 0);
     tireParts.push(strip(grille));
+
+    const plateF = new THREE.BoxGeometry(0.04, 0.10, 0.48);
+    plateF.translate(hl + 0.055, 0.34, 0);
+    const plateR = new THREE.BoxGeometry(0.04, 0.10, 0.48);
+    plateR.translate(-hl - 0.055, 0.42, 0);
+    rimParts.push(strip(plateF), strip(plateR));
 
     return {
       bodyGeo: mergeGeometries([mergeGeometries(bodyParts, false), mergeGeometries(rimParts, false)], false),
@@ -156,18 +173,21 @@ export function createVehicleVariants() {
 
   return {
     hatch: buildVariant({
-      len: 4.12, w: 1.78, bodyH: 0.60,
-      cabBack: -1.68, cabFront: 1.02, cabTopFront: 0.38, cabTopBack: -1.32, cabH: 0.56,
+      len: 4.12, w: 1.78,
+      hoodX: 1.55, winBotX: 0.98, winTopX: 0.30, roofBackX: -1.28, tailX: -1.78,
+      hoodY: 0.72, beltY: 0.86, roofY: 1.40,
       hasRails: false, isVan: false,
     }),
     wagon: buildVariant({
-      len: 4.66, w: 1.84, bodyH: 0.64,
-      cabBack: -2.08, cabFront: 1.12, cabTopFront: 0.44, cabTopBack: -1.78, cabH: 0.58,
+      len: 4.68, w: 1.84,
+      hoodX: 1.78, winBotX: 1.10, winTopX: 0.36, roofBackX: -1.76, tailX: -2.16,
+      hoodY: 0.76, beltY: 0.90, roofY: 1.46,
       hasRails: true, isVan: false,
     }),
     van: buildVariant({
-      len: 5.15, w: 1.98, bodyH: 0.72,
-      cabBack: -2.42, cabFront: 1.62, cabTopFront: 0.92, cabTopBack: -2.38, cabH: 1.08,
+      len: 5.16, w: 1.98,
+      hoodX: 2.18, winBotX: 1.66, winTopX: 0.96, roofBackX: -2.38, tailX: -2.48,
+      hoodY: 0.88, beltY: 1.04, roofY: 2.04,
       hasRails: false, isVan: true,
     }),
   };
@@ -219,8 +239,8 @@ export function buildFurniture({ garageRows, roads, plinth, quality = 'high' }) 
     { sweep: 0.36 }
   );
   const hedgeMat = patchMaterial(
-    new THREE.MeshPhysicalMaterial({ color: 0x555b66, metalness: 0.58, roughness: 0.62, flatShading: true }),
-    { mode: 'foliage', sweep: 0.28, aoHeight: 0.85 }
+    new THREE.MeshPhysicalMaterial({ color: 0x626874, metalness: 0.58, roughness: 0.60 }),
+    { mode: 'foliage', sweep: 0.30, aoHeight: 0.85 }
   );
   const wallFenceMat = patchMaterial(
     new THREE.MeshPhysicalMaterial({ color: 0x868c97, metalness: 0.38, roughness: 0.72 }),
@@ -437,7 +457,7 @@ export function buildFurniture({ garageRows, roads, plinth, quality = 'high' }) 
   }
 
   // =========================================================================
-  // 3. ŻYWOPŁOTY PRZYCIĘTE (5 odcinków przy drodze garażowej + przy blokach)
+  // 3. ŻYWOPŁOTY PRZYCIĘTE (gęste krzewiaste szpalery z miękkim liściastym reliefem)
   // =========================================================================
   const hedgeGeos = [];
   for (const h of TRIMMED_HEDGES) {
@@ -445,20 +465,25 @@ export function buildFurniture({ garageRows, roads, plinth, quality = 'high' }) 
       const [x1, z1] = h.pts[i], [x2, z2] = h.pts[i + 1];
       const len = Math.hypot(x2 - x1, z2 - z1);
       const ang = Math.atan2(z2 - z1, x2 - x1);
-      // Lekko organicznie pofalowana bryła przyciętego żywopłotu
-      const segs = Math.max(2, Math.round(len / 1.4));
-      const g = new THREE.BoxGeometry(len, h.h, h.w, segs, 2, 2);
-      const p = g.attributes.position;
-      for (let k = 0; k < p.count; k++) {
-        const vx = p.getX(k), vy = p.getY(k), vz = p.getZ(k);
-        const bulge = 1 + 0.08 * Math.sin(vx * 2.7 + vy * 3.1);
-        const topRound = vy > 0 ? 0.92 : 1.0;
-        p.setXYZ(k, vx, vy * bulge, vz * bulge * topRound);
+      const count = Math.max(3, Math.round(len / 0.62));
+      for (let k = 0; k < count; k++) {
+        const f = count === 1 ? 0.5 : k / (count - 1);
+        const hx = x1 + (x2 - x1) * f;
+        const hz = z1 + (z2 - z1) * f;
+        const tuft = new THREE.SphereGeometry(1, 9, 7);
+        const p = tuft.attributes.position;
+        const seed = k * 1.9 + i * 3.7;
+        for (let vi = 0; vi < p.count; vi++) {
+          const vx = p.getX(vi), vy = p.getY(vi), vz = p.getZ(vi);
+          const flatTop = vy > 0.35 ? 0.35 + (vy - 0.35) * 0.35 : vy;
+          const n = 0.88 + 0.14 * Math.sin(vx * 4.2 + seed) * Math.cos(vz * 3.9 - seed);
+          p.setXYZ(vi, vx * 0.52 * n, flatTop * (h.h * 0.62) * n, vz * (h.w * 0.58) * n);
+        }
+        tuft.computeVertexNormals();
+        tuft.rotateY(-ang);
+        tuft.translate(hx, 0.08 + h.h * 0.52, hz);
+        hedgeGeos.push(strip(tuft));
       }
-      g.computeVertexNormals();
-      g.rotateY(-ang);
-      g.translate((x1 + x2) / 2, 0.10 + h.h / 2, (z1 + z2) / 2);
-      hedgeGeos.push(strip(g));
     }
   }
   addStatic(hedgeGeos, hedgeMat, true);
