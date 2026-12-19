@@ -1,0 +1,598 @@
+import '@fontsource-variable/inter';
+import '@fontsource-variable/inter-tight';
+import './styles.css';
+
+import { api, connectNotificationStream, setUnauthorizedHandler } from './api.js';
+import { escapeHtml, formatDateTime } from './calc.js';
+import { renderLogin } from './views/login.js';
+import { renderDashboard } from './views/dashboard.js';
+import { renderSettlements } from './views/settlements.js';
+import { renderTickets } from './views/tickets.js';
+import { renderUsers } from './views/users.js';
+
+const appEl = document.getElementById('app');
+const toastRoot = document.getElementById('toast-root');
+
+const VALID_TABS = new Set(['pulpit', 'rozliczenia', 'zgloszenia', 'konta']);
+
+let largeText = localStorage.getItem('sm-large-text') === '1';
+if (largeText) document.documentElement.classList.add('large-text');
+
+const state = {
+  user: null,
+  activeTab: readInitialTab(),
+  notifOpen: false,
+  sseConnected: false,
+  users: [],
+  rates: [],
+  tickets: [],
+  ticketsCounts: { total: 0, nowe: 0, w_trakcie: 0, zakonczone: 0 },
+  notifications: [],
+  unreadCount: 0,
+  settlements: [],
+  selectedYear: 2025,
+  costScope: 'heating',
+  isParsing: false,
+  parsingFileName: '',
+  showAddYear: false,
+  settlementDraft: null,
+  ticketFilter: 'all',
+};
+
+let disconnectSse = null;
+const seenNotificationIds = new Set();
+
+function readInitialTab() {
+  const hash = window.location.hash.replace(/^#/, '').trim();
+  return VALID_TABS.has(hash) ? hash : 'pulpit';
+}
+
+function getInitials(fullName, username) {
+  const src = (fullName || username || 'A').trim();
+  const parts = src.split(/\s+/);
+  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+  return src.slice(0, 2).toUpperCase();
+}
+
+function showToast({ title, message = '', variant = 'info', actionLabel = '', onAction = null, duration = 5200 }) {
+  const el = document.createElement('div');
+  el.className = `toast toast--${variant}`;
+  el.innerHTML = `
+    <div class="toast__body">
+      <p class="toast__title">${escapeHtml(title)}</p>
+      ${message ? `<p class="toast__msg">${escapeHtml(message)}</p>` : ''}
+      ${
+        actionLabel
+          ? `<div class="toast__actions"><button type="button" class="btn btn--ghost btn--xs" data-toast-action>${escapeHtml(actionLabel)}</button></div>`
+          : ''
+      }
+    </div>
+    <button type="button" class="toast__close" aria-label="Zamknij powiadomienie">×</button>
+  `;
+
+  const remove = () => {
+    el.remove();
+  };
+
+  el.querySelector('.toast__close')?.addEventListener('click', remove);
+  if (actionLabel && onAction) {
+    el.querySelector('[data-toast-action]')?.addEventListener('click', () => {
+      onAction();
+      remove();
+    });
+  }
+
+  toastRoot.appendChild(el);
+  if (duration > 0) {
+    setTimeout(remove, duration);
+  }
+}
+
+function closeSse() {
+  if (typeof disconnectSse === 'function') {
+    disconnectSse();
+    disconnectSse = null;
+  }
+  state.sseConnected = false;
+}
+
+function handleUnauthorized() {
+  closeSse();
+  state.user = null;
+  state.notifOpen = false;
+  renderLoginGate();
+}
+
+setUnauthorizedHandler(handleUnauthorized);
+
+function renderBoot() {
+  appEl.innerHTML = `
+    <div class="boot-screen">
+      <div class="boot-card">
+        <span class="spinner" aria-hidden="true"></span>
+        <span>Weryfikacja sesji Panelu Zarządcy…</span>
+      </div>
+    </div>
+  `;
+}
+
+function renderLoginGate() {
+  renderLogin(appEl, {
+    onSuccess: async (user) => {
+      state.user = user;
+      await initAuthenticatedSession();
+    },
+  });
+}
+
+async function refreshData(scope = { all: true }) {
+  const tasks = [];
+
+  if (scope.all || scope.rates) {
+    tasks.push(
+      api.getRates().then((d) => {
+        state.rates = d.rates || [];
+      })
+    );
+  }
+  if (scope.all || scope.tickets) {
+    tasks.push(
+      api.getTickets().then((d) => {
+        state.tickets = d.tickets || [];
+        state.ticketsCounts = d.counts || { total: 0, nowe: 0, w_trakcie: 0, zakonczone: 0 };
+      })
+    );
+  }
+  if (scope.all || scope.notifications) {
+    tasks.push(
+      api.getNotifications().then((d) => {
+        state.notifications = d.notifications || [];
+        state.unreadCount = Number(d.unreadCount || 0);
+        for (const n of state.notifications) {
+          seenNotificationIds.add(n.id);
+        }
+      })
+    );
+  }
+  if (scope.all || scope.users) {
+    tasks.push(
+      api.getUsers().then((d) => {
+        state.users = d.users || [];
+      })
+    );
+  }
+  if (scope.all || scope.settlements) {
+    tasks.push(
+      api.getSettlements().then((d) => {
+        state.settlements = d.settlements || [];
+      })
+    );
+  }
+
+  await Promise.all(tasks);
+  if (state.user) {
+    renderShell();
+  }
+}
+
+function handleIncomingLiveNotification(payload) {
+  const { notification, ticket, unreadCount } = payload || {};
+  if (!notification || seenNotificationIds.has(notification.id)) {
+    return;
+  }
+  seenNotificationIds.add(notification.id);
+
+  state.notifications = [notification, ...state.notifications.filter((n) => n.id !== notification.id)];
+  if (typeof unreadCount === 'number') {
+    state.unreadCount = unreadCount;
+  } else {
+    state.unreadCount = state.notifications.filter((n) => !n.read).length;
+  }
+
+  if (ticket && !state.tickets.some((t) => t.id === ticket.id)) {
+    state.tickets = [ticket, ...state.tickets];
+    state.ticketsCounts = {
+      total: state.tickets.length,
+      nowe: state.tickets.filter((t) => t.status === 'nowe').length,
+      w_trakcie: state.tickets.filter((t) => t.status === 'w_trakcie').length,
+      zakonczone: state.tickets.filter((t) => t.status === 'zakonczone').length,
+    };
+  }
+
+  renderShell();
+  showToast({
+    title: notification.title || 'Nowe powiadomienie',
+    message: notification.message || '',
+    variant: 'info',
+    actionLabel: notification.ticketId ? 'Zobacz zgłoszenie' : '',
+    onAction: notification.ticketId ? () => navigate('zgloszenia') : null,
+    duration: 7000,
+  });
+}
+
+function startSse() {
+  closeSse();
+  disconnectSse = connectNotificationStream({
+    onConnected: (payload) => {
+      state.sseConnected = true;
+      if (typeof payload?.unreadCount === 'number') {
+        state.unreadCount = payload.unreadCount;
+      }
+      updateSseBadge();
+    },
+    onNotification: (payload) => {
+      handleIncomingLiveNotification(payload);
+    },
+    onError: () => {
+      state.sseConnected = false;
+      updateSseBadge();
+    },
+  });
+}
+
+function updateSseBadge() {
+  const dot = document.querySelector('[data-sse-dot]');
+  const label = document.querySelector('[data-sse-label]');
+  if (dot) dot.classList.toggle('is-offline', !state.sseConnected);
+  if (label) label.textContent = state.sseConnected ? 'Powiadomienia na żywo' : 'Łączenie ze strumieniem…';
+}
+
+const actions = {
+  async simulateTicket() {
+    try {
+      const payload = await api.simulateTicket();
+      handleIncomingLiveNotification(payload);
+    } catch (err) {
+      showToast({ title: 'Błąd symulacji', message: err.message, variant: 'negative' });
+    }
+  },
+  async markNotificationRead(id) {
+    try {
+      const res = await api.markNotificationRead(id);
+      state.notifications = state.notifications.map((n) =>
+        n.id === id ? { ...n, read: true } : n
+      );
+      state.unreadCount = res.unreadCount ?? state.notifications.filter((n) => !n.read).length;
+      renderShell();
+    } catch (err) {
+      showToast({ title: 'Błąd powiadomień', message: err.message, variant: 'negative' });
+    }
+  },
+  async markAllNotificationsRead() {
+    try {
+      const res = await api.markAllNotificationsRead();
+      state.notifications = state.notifications.map((n) => ({ ...n, read: true }));
+      state.unreadCount = res.unreadCount ?? 0;
+      renderShell();
+    } catch (err) {
+      showToast({ title: 'Błąd powiadomień', message: err.message, variant: 'negative' });
+    }
+  },
+};
+
+function navigate(tab) {
+  if (!VALID_TABS.has(tab)) return;
+  state.activeTab = tab;
+  state.notifOpen = false;
+  if (window.location.hash !== `#${tab}`) {
+    history.replaceState(null, '', `#${tab}`);
+  }
+  renderShell();
+}
+
+function renderActiveView(viewRoot) {
+  const ctx = {
+    state,
+    navigate,
+    actions,
+    showToast,
+    refreshData,
+    renderView: () => renderShell(),
+  };
+
+  if (state.activeTab === 'rozliczenia') {
+    renderSettlements(viewRoot, ctx);
+  } else if (state.activeTab === 'zgloszenia') {
+    renderTickets(viewRoot, ctx);
+  } else if (state.activeTab === 'konta') {
+    renderUsers(viewRoot, ctx);
+  } else {
+    renderDashboard(viewRoot, ctx);
+  }
+}
+
+function renderShell() {
+  const user = state.user;
+  if (!user) {
+    renderLoginGate();
+    return;
+  }
+
+  const navItems = [
+    {
+      id: 'pulpit',
+      label: 'Pulpit',
+      icon: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="3" width="6" height="6" rx="1.5"/><rect x="11" y="3" width="6" height="4" rx="1.5"/><rect x="11" y="9" width="6" height="8" rx="1.5"/><rect x="3" y="11" width="6" height="6" rx="1.5"/></svg>`,
+    },
+    {
+      id: 'rozliczenia',
+      label: 'Rozliczenia roczne',
+      icon: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M5 3h7l4 4v10a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z"/><path d="M12 3v4h4M7 11h6M7 14h4"/></svg>`,
+      pill: state.settlements.length > 0 ? state.settlements.length : null,
+    },
+    {
+      id: 'zgloszenia',
+      label: 'Zgłoszenia',
+      icon: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4h9A1.5 1.5 0 0 1 16 5.5v7A1.5 1.5 0 0 1 14.5 14H8l-3.5 2.5V14H5.5A1.5 1.5 0 0 1 4 12.5v-7Z"/></svg>`,
+      pill: state.ticketsCounts.nowe > 0 ? state.ticketsCounts.nowe : null,
+    },
+    {
+      id: 'konta',
+      label: 'Konta zarządców',
+      icon: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="7" r="2.6"/><path d="M3.2 15.8a4.8 4.8 0 0 1 9.6 0"/><circle cx="14.2" cy="8.2" r="2"/><path d="M13.5 15.5a3.5 3.5 0 0 1 3.7-2.2"/></svg>`,
+      pill: state.users.length,
+    },
+  ];
+
+  appEl.innerHTML = `
+    <div class="shell">
+      <header class="topbar">
+        <div class="topbar__left">
+          <a class="topbar__brand" href="#pulpit" data-nav-tab="pulpit">
+            <svg class="brand-mark" style="width:34px;height:34px;" viewBox="0 0 40 40" aria-hidden="true">
+              <rect x="1" y="1" width="38" height="38" rx="10" fill="none" stroke="url(#top-silver)" stroke-width="1.5" />
+              <path d="M11 28V16l5-3v15M18 28V12l5-3v19M25 28V15l5-3v16" fill="none" stroke="url(#top-silver)" stroke-width="1.6" stroke-linejoin="round" />
+              <defs>
+                <linearGradient id="top-silver" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0" stop-color="#ffffff" />
+                  <stop offset=".5" stop-color="#8e9298" />
+                  <stop offset="1" stop-color="#e6e8eb" />
+                </linearGradient>
+              </defs>
+            </svg>
+            <div class="topbar__title-wrap">
+              <span class="topbar__title">SM „OSIEDLE” Lasowice Wielkie — Panel Zarządcy</span>
+              <span class="topbar__sub">ul. Osiedle 14 · 46-282 Lasowice Wielkie</span>
+            </div>
+          </a>
+        </div>
+
+        <div class="topbar__right">
+          <button
+            type="button"
+            class="icon-btn"
+            id="admin-fontsize-btn"
+            aria-pressed="${largeText}"
+            aria-label="Powiększ tekst"
+            title="Powiększ tekst"
+            style="font-size:0.82rem;font-weight:600;"
+          ><span>A<sup>+</sup></span></button>
+
+          <div class="notif-anchor">
+            <button
+              type="button"
+              class="icon-btn"
+              id="notif-bell-btn"
+              aria-expanded="${state.notifOpen}"
+              aria-label="Powiadomienia (nieprzeczytane: ${state.unreadCount})"
+              title="Powiadomienia"
+            >
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                <path d="M10 3.2a4.8 4.8 0 0 1 4.8 4.8v2.6l1.4 2.2H3.8l1.4-2.2V8A4.8 4.8 0 0 1 10 3.2Z" />
+                <path d="M8.1 15.4a2 2 0 0 0 3.8 0" />
+              </svg>
+              ${state.unreadCount > 0 ? `<span class="bell-badge num" id="bell-count">${state.unreadCount}</span>` : ''}
+            </button>
+
+            <div class="notif-popover" id="notif-popover" ${state.notifOpen ? '' : 'hidden'}>
+              <div class="notif-popover__head">
+                <strong>Powiadomienia (${state.unreadCount})</strong>
+                ${
+                  state.unreadCount > 0
+                    ? `<button type="button" class="btn btn--ghost btn--xs" id="notif-read-all-btn">Oznacz wszystkie</button>`
+                    : ''
+                }
+              </div>
+              ${
+                state.notifications.length === 0
+                  ? `<div class="notif-empty">Brak powiadomień.</div>`
+                  : `<ul class="notif-popover__list">
+                      ${state.notifications
+                        .slice(0, 12)
+                        .map(
+                          (n) => `
+                        <li class="notif-item ${n.read ? '' : 'is-unread'}">
+                          <span class="notif-dot" aria-hidden="true"></span>
+                          <div class="notif-item__body">
+                            <p class="notif-item__title">${escapeHtml(n.title)}</p>
+                            <p class="notif-item__msg">${escapeHtml(n.message)}</p>
+                            <div class="notif-item__meta">
+                              <span class="num">${formatDateTime(n.createdAt)}</span>
+                              <div class="action-group">
+                                ${
+                                  n.ticketId
+                                    ? `<button type="button" class="btn btn--ghost btn--xs" data-notif-open-ticket="${escapeHtml(n.id)}">Otwórz</button>`
+                                    : ''
+                                }
+                                ${
+                                  !n.read
+                                    ? `<button type="button" class="btn btn--ghost btn--xs" data-notif-read="${escapeHtml(n.id)}">OK</button>`
+                                    : ''
+                                }
+                              </div>
+                            </div>
+                          </div>
+                        </li>`
+                        )
+                        .join('')}
+                    </ul>`
+              }
+            </div>
+          </div>
+
+          <a class="btn btn--ghost btn--sm" href="/" title="Wróć na stronę główną osiedla">
+            <span aria-hidden="true">←</span>
+            <span class="topbar__home-label">Strona główna</span>
+          </a>
+
+          <div class="user-pill" title="${escapeHtml(user.fullName)} (@${escapeHtml(user.username)})">
+            <span class="user-pill__avatar" aria-hidden="true">${escapeHtml(getInitials(user.fullName, user.username))}</span>
+            <span class="user-pill__info">
+              <span class="user-pill__name">${escapeHtml(user.fullName)}</span>
+              <span class="user-pill__role">${user.role === 'admin' ? 'Administrator' : 'Zarządca'}</span>
+            </span>
+          </div>
+
+          <button type="button" class="btn btn--ghost btn--sm" id="logout-btn">Wyloguj</button>
+        </div>
+      </header>
+
+      <div class="workspace">
+        <aside class="sidebar" aria-label="Nawigacja panelu">
+          <nav class="sidenav">
+            ${navItems
+              .map(
+                (item) => `
+              <button
+                type="button"
+                class="sidenav__item ${state.activeTab === item.id ? 'is-active' : ''}"
+                data-nav-tab="${item.id}"
+                aria-current="${state.activeTab === item.id ? 'page' : 'false'}"
+              >
+                ${item.icon}
+                <span>${item.label}</span>
+                ${item.pill !== null && item.pill !== undefined ? `<span class="sidenav__pill">${item.pill}</span>` : ''}
+              </button>`
+              )
+              .join('')}
+          </nav>
+
+          <div class="sidebar__foot">
+            <strong>Prototyp Panelu Zarządcy</strong>
+            Lekki interfejs administracyjny bez obciążającej sceny 3D.
+            <div class="sse-status">
+              <span class="sse-dot ${state.sseConnected ? '' : 'is-offline'}" data-sse-dot></span>
+              <span data-sse-label>${state.sseConnected ? 'Powiadomienia na żywo' : 'Łączenie ze strumieniem…'}</span>
+            </div>
+          </div>
+        </aside>
+
+        <main id="admin-main" class="main-content"></main>
+      </div>
+    </div>
+  `;
+
+  // Bind shell events
+  appEl.querySelectorAll('[data-nav-tab]').forEach((el) => {
+    el.addEventListener('click', (e) => {
+      e.preventDefault();
+      navigate(el.dataset.navTab);
+    });
+  });
+
+  appEl.querySelector('#admin-fontsize-btn')?.addEventListener('click', () => {
+    largeText = !largeText;
+    document.documentElement.classList.toggle('large-text', largeText);
+    localStorage.setItem('sm-large-text', largeText ? '1' : '0');
+    renderShell();
+  });
+
+  appEl.querySelector('#notif-bell-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    state.notifOpen = !state.notifOpen;
+    renderShell();
+  });
+
+  appEl.querySelector('#notif-read-all-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    actions.markAllNotificationsRead();
+  });
+
+  appEl.querySelectorAll('[data-notif-read]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      actions.markNotificationRead(btn.dataset.notifRead);
+    });
+  });
+
+  appEl.querySelectorAll('[data-notif-open-ticket]').forEach((btn) => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const nid = btn.dataset.notifOpenTicket;
+      const item = state.notifications.find((n) => n.id === nid);
+      if (item && !item.read) {
+        await actions.markNotificationRead(nid);
+      }
+      navigate('zgloszenia');
+    });
+  });
+
+  appEl.querySelector('#logout-btn')?.addEventListener('click', async () => {
+    closeSse();
+    try {
+      await api.logout();
+    } catch {
+      // ignore network error on logout
+    }
+    state.user = null;
+    state.settlementDraft = null;
+    state.notifOpen = false;
+    seenNotificationIds.clear();
+    renderLoginGate();
+  });
+
+  const mainEl = appEl.querySelector('#admin-main');
+  if (mainEl) {
+    renderActiveView(mainEl);
+  }
+}
+
+document.addEventListener('click', (e) => {
+  if (!state.notifOpen) return;
+  const anchor = document.querySelector('.notif-anchor');
+  if (anchor && !anchor.contains(e.target)) {
+    state.notifOpen = false;
+    renderShell();
+  }
+});
+
+window.addEventListener('hashchange', () => {
+  if (!state.user) return;
+  const tab = readInitialTab();
+  if (tab !== state.activeTab) {
+    state.activeTab = tab;
+    renderShell();
+  }
+});
+
+async function initAuthenticatedSession() {
+  renderBoot();
+  try {
+    await refreshData({ all: true });
+    startSse();
+  } catch (err) {
+    if (err.status === 401) {
+      handleUnauthorized();
+    } else {
+      showToast({ title: 'Błąd pobierania danych', message: err.message, variant: 'negative' });
+      renderShell();
+    }
+  }
+}
+
+async function boot() {
+  renderBoot();
+  try {
+    const me = await api.getMe();
+    if (me?.authenticated && me.user) {
+      state.user = me.user;
+      await initAuthenticatedSession();
+      return;
+    }
+  } catch {
+    // 401 or unauthenticated -> show login gate
+  }
+  renderLoginGate();
+}
+
+boot();

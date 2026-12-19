@@ -3,3 +3,6 @@ dist
 .vercel
 .DS_Store
 *.log
+server/data/.secret
+server/data/store.json
+*.traineddata

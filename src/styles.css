@@ -327,6 +327,46 @@ button {
   color: #ffffff;
 }
 
+.nav__admin {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 38px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-muted);
+  font-size: 0.84rem;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  transition: border-color 0.25s var(--ease), background 0.25s var(--ease), color 0.25s var(--ease);
+}
+
+.nav__admin svg {
+  width: 15px;
+  height: 15px;
+  opacity: 0.82;
+  flex-shrink: 0;
+}
+
+.nav__admin:hover {
+  border-color: var(--border-hover);
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+}
+
+.menu__admin {
+  margin-top: 12px;
+  padding: 10px 22px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.05);
+  font-size: 1.05rem !important;
+  color: var(--text-muted) !important;
+}
+
 .nav__burger {
   display: none;
   width: 40px;
@@ -1296,6 +1336,12 @@ main {
 
   .panel--right {
     margin-right: 0;
+  }
+}
+
+@media (max-width: 1020px) {
+  .nav__admin {
+    display: none;
   }
 }
 
