@@ -8,7 +8,7 @@ import {
 
 export function renderDashboard(container, ctx) {
   const { state, navigate, actions } = ctx;
-  const { ticketsCounts, users, rates, settlements, notifications, unreadCount } = state;
+  const { ticketsCounts, users, rates, settlements, notifications, unreadCount, apartmentsCounts } = state;
 
   const rate2025 = rates.find((r) => r.year === 2025);
   const rate2026 = rates.find((r) => r.year === 2026);
@@ -68,10 +68,10 @@ export function renderDashboard(container, ctx) {
         }</span>
       </button>
 
-      <button type="button" class="kpi-card kpi-card--clickable" data-go="konta">
-        <span class="kpi-card__label">Konta zarządców</span>
-        <span class="kpi-card__value">${users.length}</span>
-        <span class="kpi-card__hint">Zalogowany: ${escapeHtml(state.user?.username || '')}</span>
+      <button type="button" class="kpi-card kpi-card--clickable" data-go="mieszkania">
+        <span class="kpi-card__label">Profile 72 mieszkań</span>
+        <span class="kpi-card__value">${apartmentsCounts?.claimed ?? 0} <span style="font-size:1rem;color:var(--text-muted);">/ ${apartmentsCounts?.total ?? 72}</span></span>
+        <span class="kpi-card__hint">Aktywne konta · prośby: ${apartmentsCounts?.pendingRequests ?? 0}</span>
       </button>
     </section>
 

@@ -14,6 +14,12 @@ function zarzadcaRewritePlugin() {
         if (pathname === '/zarzadca' || pathname === '/zarzadca/') {
           const query = url.includes('?') ? url.slice(url.indexOf('?')) : '';
           req.url = `/zarzadca.html${query}`;
+        } else if (pathname === '/mieszkaniec' || pathname === '/mieszkaniec/') {
+          const query = url.includes('?') ? url.slice(url.indexOf('?')) : '';
+          req.url = `/mieszkaniec.html${query}`;
+        } else if (pathname === '/mieszkaniec' || pathname === '/mieszkaniec/') {
+          const query = url.includes('?') ? url.slice(url.indexOf('?')) : '';
+          req.url = `/mieszkaniec.html${query}`;
         }
         next();
       });
@@ -56,6 +62,7 @@ export default defineConfig({
       input: {
         main: resolve(__dirname, 'index.html'),
         zarzadca: resolve(__dirname, 'zarzadca.html'),
+        mieszkaniec: resolve(__dirname, 'mieszkaniec.html'),
       },
       output: {
         manualChunks(id) {

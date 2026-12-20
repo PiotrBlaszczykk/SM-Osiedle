@@ -1,18 +1,27 @@
 import express from 'express';
-import { requireAuth } from './auth.js';
+import { requireAuth, requireRole } from './auth.js';
 import {
   clearDevOutbox,
   getDevOutboxMessages,
   getMailMode,
   isDevOutboxEnabled,
 } from './mailer.js';
-import { loadStore } from './store.js';
+import { loadStore, saveStore } from './store.js';
+import { computeAnnualWindow, parseSimulatedDate } from './annualReadings.js';
 import authRoutes from './routes/auth.js';
 import usersRoutes from './routes/users.js';
 import invitationsRoutes from './routes/invitations.js';
 import ticketsRoutes from './routes/tickets.js';
 import ratesRoutes from './routes/rates.js';
 import settlementsRoutes from './routes/settlements.js';
+import apartmentsRoutes from './routes/apartments.js';
+import residentRoutes from './routes/resident.js';
+import {
+  adminAnnualRouter,
+  annualWindowRouter,
+  residentAnnualRouter,
+} from './routes/annualReadings.js';
+import { adminWaterRouter, residentWaterRouter } from './routes/water.js';
 
 const PORT = Number.parseInt(process.env.PORT || '3001', 10);
 
@@ -52,16 +61,43 @@ if (isDevOutboxEnabled()) {
   });
 }
 
+// Dev simulated date toggle (only when NODE_ENV !== production)
+if (process.env.NODE_ENV !== 'production') {
+  app.put('/api/dev/simulated-date', (req, res) => {
+    const parsed = parseSimulatedDate(req.body?.simulatedDate);
+    if (parsed === undefined) {
+      return res.status(400).json({
+        error: 'Nieprawidłowy format daty (ISO 8601 lub null).',
+      });
+    }
+    const store = loadStore();
+    store.settings = { ...(store.settings || {}), simulatedDate: parsed };
+    saveStore(store);
+    return res.json({ ok: true, window: computeAnnualWindow(store.settings.simulatedDate) });
+  });
+}
+
 // Auth endpoints
 app.use('/api/auth', authRoutes);
 
+// Shared annual readings window (resident or manager)
+app.use('/api/annual-readings', annualWindowRouter);
+
 // Protect ALL /api/admin/* endpoints
-app.use('/api/admin', requireAuth);
+app.use('/api/resident/annual-readings', residentAnnualRouter);
+app.use('/api/resident/water', residentWaterRouter);
+app.use('/api/resident', residentRoutes);
+
+// Protect ALL /api/admin/* endpoints (exclusively for manager roles)
+app.use('/api/admin', requireAuth, requireRole('admin', 'zarzadca'));
 app.use('/api/admin/users', usersRoutes);
 app.use('/api/admin/invitations', invitationsRoutes);
 app.use('/api/admin', ticketsRoutes);
 app.use('/api/admin/rates', ratesRoutes);
 app.use('/api/admin/settlements', settlementsRoutes);
+app.use('/api/admin/apartments', apartmentsRoutes);
+app.use('/api/admin/annual-readings', adminAnnualRouter);
+app.use('/api/admin/water', adminWaterRouter);
 
 // 404 for unknown API routes
 app.use('/api', (_req, res) => {

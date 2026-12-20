@@ -10,12 +10,14 @@ import { renderDashboard } from './views/dashboard.js';
 import { renderSettlements } from './views/settlements.js';
 import { renderTickets } from './views/tickets.js';
 import { renderUsers } from './views/users.js';
+import { renderApartments } from './views/apartments.js';
+import { renderWater } from './views/water.js';
 
 const appEl = document.getElementById('app');
 const toastRoot = document.getElementById('toast-root');
 const devOutboxRoot = document.getElementById('dev-outbox-root');
 
-const VALID_TABS = new Set(['pulpit', 'rozliczenia', 'zgloszenia', 'konta']);
+const VALID_TABS = new Set(['pulpit', 'mieszkania', 'woda', 'rozliczenia', 'zgloszenia', 'konta']);
 
 let largeText = localStorage.getItem('sm-large-text') === '1';
 if (largeText) document.documentElement.classList.add('large-text');
@@ -27,6 +29,13 @@ const state = {
   notifOpen: false,
   sseConnected: false,
   users: [],
+  apartments: [],
+  apartmentsCounts: { total: 72, claimed: 0, invited: 0, unassigned: 72, pendingRequests: 0 },
+  residentAccounts: [],
+  assignedGarages: {},
+  selectedApartmentId: null,
+  editingAllotmentId: null,
+  aptFilter: null,
   invitations: [],
   rates: [],
   tickets: [],
@@ -34,6 +43,11 @@ const state = {
   notifications: [],
   unreadCount: 0,
   settlements: [],
+  settlementsSubTab: 'readings',
+  annualReadings: null,
+  annualReadingsYear: null,
+  annualReadingsOnlyWithMeters: true,
+  annualReadingsSearch: '',
   selectedYear: 2025,
   costScope: 'heating',
   isParsing: false,
@@ -41,6 +55,20 @@ const state = {
   showAddYear: false,
   settlementDraft: null,
   ticketFilter: 'all',
+  waterOverview: null,
+  waterSubTab: 'overview',
+  waterFilter: 'all',
+  waterSearch: '',
+  waterSettlement: null,
+  waterSettlementYear: null,
+  waterSettlementFilter: 'all',
+  waterSettlementSearch: '',
+  waterSelectedApt: null,
+  waterAptDetail: null,
+  waterAptLoading: false,
+  waterImportBanner: null,
+  waterUploading: false,
+  waterEditingRateId: null,
 };
 
 let disconnectSse = null;
@@ -184,6 +212,48 @@ async function refreshData(scope = { all: true }) {
       })
     );
   }
+  if (scope.all || scope.annualReadings) {
+    tasks.push(
+      api
+        .getAdminAnnualReadings({
+          year: state.annualReadingsYear,
+          onlyWithMeters: state.annualReadingsOnlyWithMeters !== false,
+        })
+        .then((d) => {
+          state.annualReadings = d;
+          if (!state.annualReadingsYear && d?.year) {
+            state.annualReadingsYear = d.year;
+          }
+        })
+        .catch(() => {})
+    );
+  }
+  if (scope.all || scope.water) {
+    tasks.push(
+      api
+        .getWaterOverview()
+        .then((d) => {
+          state.waterOverview = d;
+        })
+        .catch(() => {})
+    );
+  }
+  if (scope.all || scope.apartments) {
+    tasks.push(
+      api.getApartments().then((d) => {
+        state.apartments = d.apartments || [];
+        state.apartmentsCounts = d.counts || {
+          total: state.apartments.length,
+          claimed: 0,
+          invited: 0,
+          unassigned: state.apartments.length,
+          pendingRequests: 0,
+        };
+        state.residentAccounts = d.residentAccounts || [];
+        state.assignedGarages = d.assignedGarages || {};
+      })
+    );
+  }
 
   await Promise.all(tasks);
   if (state.user) {
@@ -192,7 +262,7 @@ async function refreshData(scope = { all: true }) {
 }
 
 function handleIncomingLiveNotification(payload) {
-  const { notification, ticket, unreadCount } = payload || {};
+  const { notification, ticket, submission, unreadCount } = payload || {};
   if (!notification || seenNotificationIds.has(notification.id)) {
     return;
   }
@@ -215,14 +285,30 @@ function handleIncomingLiveNotification(payload) {
     };
   }
 
+  const isAnnualReading = notification.type === 'annual_reading' || Boolean(submission);
+  if (isAnnualReading) {
+    refreshData({ annualReadings: true }).catch(() => {});
+  }
+
   renderShell();
   showToast({
-    title: notification.title || 'Nowe powiadomienie',
+    title: notification.title || (isAnnualReading ? 'Nowy odczyt liczników' : 'Nowe powiadomienie'),
     message: notification.message || '',
-    variant: 'info',
-    actionLabel: notification.ticketId ? 'Zobacz zgłoszenie' : '',
-    onAction: notification.ticketId ? () => navigate('zgloszenia') : null,
-    duration: 7000,
+    variant: isAnnualReading ? 'positive' : 'info',
+    actionLabel: isAnnualReading
+      ? 'Zobacz odczyty'
+      : notification.ticketId
+        ? 'Zobacz zgłoszenie'
+        : '',
+    onAction: isAnnualReading
+      ? () => {
+          state.settlementsSubTab = 'readings';
+          navigate('rozliczenia');
+        }
+      : notification.ticketId
+        ? () => navigate('zgloszenia')
+        : null,
+    duration: 7500,
   });
 }
 
@@ -307,7 +393,11 @@ function renderActiveView(viewRoot) {
     renderView: () => renderShell(),
   };
 
-  if (state.activeTab === 'rozliczenia') {
+  if (state.activeTab === 'mieszkania') {
+    renderApartments(viewRoot, ctx);
+  } else if (state.activeTab === 'woda') {
+    renderWater(viewRoot, ctx);
+  } else if (state.activeTab === 'rozliczenia') {
     renderSettlements(viewRoot, ctx);
   } else if (state.activeTab === 'zgloszenia') {
     renderTickets(viewRoot, ctx);
@@ -330,6 +420,26 @@ function renderShell() {
       id: 'pulpit',
       label: 'Pulpit',
       icon: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="3" width="6" height="6" rx="1.5"/><rect x="11" y="3" width="6" height="4" rx="1.5"/><rect x="11" y="9" width="6" height="8" rx="1.5"/><rect x="3" y="11" width="6" height="6" rx="1.5"/></svg>`,
+    },
+    {
+      id: 'mieszkania',
+      label: 'Mieszkania (72)',
+      icon: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3.5 17V5.5L10 3l6.5 2.5V17"/><path d="M7.5 17v-4h5v4M7.5 8.5h1.5M11 8.5h1.5"/></svg>`,
+      pill: state.apartmentsCounts?.pendingRequests > 0 ? state.apartmentsCounts.pendingRequests : state.apartmentsCounts?.total || 72,
+    },
+    {
+      id: 'woda',
+      label: 'Woda i wodomierze',
+      icon: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M10 2.8C10 2.8 4.8 8.8 4.8 12.6a5.2 5.2 0 1 0 10.4 0C15.2 8.8 10 2.8 10 2.8Z"/><path d="M7.8 13.2a2.4 2.4 0 0 0 2.2 2.1" stroke-linecap="round"/></svg>`,
+      pill: (() => {
+        const al = state.waterOverview?.alerts;
+        if (!al) return null;
+        const count =
+          (al.lowBattery?.length || 0) +
+          (al.fraud?.length || 0) +
+          (al.reverseFlow?.length || 0);
+        return count > 0 ? count : null;
+      })(),
     },
     {
       id: 'rozliczenia',
@@ -421,11 +531,21 @@ function renderShell() {
                         <li class="notif-item ${n.read ? '' : 'is-unread'}">
                           <span class="notif-dot" aria-hidden="true"></span>
                           <div class="notif-item__body">
+                            ${
+                              n.type === 'annual_reading'
+                                ? `<span class="notif-type-pill notif-type-pill--reading">Stany liczników${n.apartmentNumber ? ` · lokal ${escapeHtml(n.apartmentNumber)}` : ''}</span>`
+                                : ''
+                            }
                             <p class="notif-item__title">${escapeHtml(n.title)}</p>
                             <p class="notif-item__msg">${escapeHtml(n.message)}</p>
                             <div class="notif-item__meta">
                               <span class="num">${formatDateTime(n.createdAt)}</span>
                               <div class="action-group">
+                                ${
+                                  n.type === 'annual_reading'
+                                    ? `<button type="button" class="btn btn--ghost btn--xs" data-notif-open-reading="${escapeHtml(n.id)}">Zobacz odczyty</button>`
+                                    : ''
+                                }
                                 ${
                                   n.ticketId
                                     ? `<button type="button" class="btn btn--ghost btn--xs" data-notif-open-ticket="${escapeHtml(n.id)}">Otwórz</button>`
@@ -544,6 +664,20 @@ function renderShell() {
     });
   });
 
+  appEl.querySelectorAll('[data-notif-open-reading]').forEach((btn) => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const nid = btn.dataset.notifOpenReading;
+      const item = state.notifications.find((n) => n.id === nid);
+      if (item && !item.read) {
+        await actions.markNotificationRead(nid);
+      }
+      state.settlementsSubTab = 'readings';
+      refreshData({ annualReadings: true }).catch(() => {});
+      navigate('rozliczenia');
+    });
+  });
+
   appEl.querySelector('#logout-btn')?.addEventListener('click', async () => {
     closeSse();
     try {
@@ -582,7 +716,32 @@ window.addEventListener('hashchange', () => {
   }
 });
 
+function renderWrongRoleNotice() {
+  appEl.innerHTML = `
+    <div class="login-screen">
+      <section class="login-card" style="text-align:center;">
+        <h1 class="login-brand__title" style="margin-bottom:8px;"><span class="silver-text">Konto mieszkańca</span></h1>
+        <p class="login-desc">Jesteś zalogowany jako mieszkaniec (${escapeHtml(state.user?.email || '')}). Ten adres służy wyłącznie do administracji spółdzielnią.</p>
+        <div class="stack-lg" style="gap:10px;">
+          <a href="/mieszkaniec" class="btn btn--silver">Przejdź do Panelu Mieszkańca →</a>
+          <button type="button" id="wrong-role-logout" class="btn btn--ghost">Wyloguj się i zaloguj jako zarządca</button>
+        </div>
+      </section>
+    </div>
+  `;
+  appEl.querySelector('#wrong-role-logout')?.addEventListener('click', async () => {
+    await api.logout().catch(() => {});
+    state.user = null;
+    renderLoginGate();
+  });
+}
+
 async function initAuthenticatedSession() {
+  if (state.user && state.user.role === 'mieszkaniec') {
+    closeSse();
+    renderWrongRoleNotice();
+    return;
+  }
   renderBoot();
   try {
     await refreshData({ all: true });

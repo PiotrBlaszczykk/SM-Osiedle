@@ -9,6 +9,7 @@ import {
   formatSignedPLN,
   recalculateSettlement,
 } from '../calc.js';
+import { renderAdminAnnualReadingsSection } from './annualReadingsSection.js';
 
 const METHOD_LABELS = {
   excel: 'Excel (.xlsx/.xls)',
@@ -155,6 +156,73 @@ export function renderSettlements(container, ctx) {
     )
     .join('');
 
+  const activeSubTab = state.settlementsSubTab || 'readings';
+  const arSummary = state.annualReadings?.summary || null;
+  const readingsPill = arSummary
+    ? `${arSummary.submittedCount}/${arSummary.totalWithMeters}`
+    : null;
+
+  const subTabsHtml = `
+    <div class="subtab-bar" role="tablist" aria-label="Sekcje rozliczeń rocznych">
+      <button
+        type="button"
+        role="tab"
+        aria-selected="${activeSubTab === 'readings'}"
+        class="subtab-btn ${activeSubTab === 'readings' ? 'is-active' : ''}"
+        data-settlements-subtab="readings"
+      >
+        <span>Stany liczników od mieszkańców (31 gru – 6 sty)</span>
+        ${readingsPill !== null ? `<span class="subtab-btn__pill num">${readingsPill}</span>` : ''}
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected="${activeSubTab === 'finance'}"
+        class="subtab-btn ${activeSubTab === 'finance' ? 'is-active' : ''}"
+        data-settlements-subtab="finance"
+      >
+        <span>Stawki i import rozliczeń finansowych</span>
+        ${settlements.length > 0 ? `<span class="subtab-btn__pill num">${settlements.length}</span>` : ''}
+      </button>
+    </div>
+  `;
+
+  const bindSubTabs = () => {
+    container.querySelectorAll('[data-settlements-subtab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextTab = btn.dataset.settlementsSubtab;
+        if (state.settlementsSubTab === nextTab) return;
+        state.settlementsSubTab = nextTab;
+        if (nextTab === 'readings' && !state.annualReadings) {
+          refreshData({ annualReadings: true });
+        } else {
+          ctx.renderView();
+        }
+      });
+    });
+  };
+
+  if (activeSubTab === 'readings') {
+    container.innerHTML = `
+      <div class="page-head">
+        <div>
+          <p class="page-head__eyebrow">Moduł rozliczeń rocznych</p>
+          <h1 class="page-head__title"><span class="silver-text">Rozliczenia roczne i stany liczników</span></h1>
+          <p class="page-head__sub">Zbieraj roczne odczyty liczników od mieszkańców (31 grudnia – 6 stycznia), zarządzaj stawkami oraz importuj rozliczenia kosztów.</p>
+        </div>
+      </div>
+
+      ${subTabsHtml}
+      <div id="admin-annual-readings-root"></div>
+    `;
+    bindSubTabs();
+    const readingsRoot = container.querySelector('#admin-annual-readings-root');
+    if (readingsRoot) {
+      renderAdminAnnualReadingsSection(readingsRoot, ctx);
+    }
+    return;
+  }
+
   container.innerHTML = `
     <div class="page-head">
       <div>
@@ -163,6 +231,8 @@ export function renderSettlements(container, ctx) {
         <p class="page-head__sub">Ustaw stawki roczne, wgraj arkusz Excel, CSV, PDF lub skan faktury i automatycznie wylicz nadpłaty oraz niedopłaty dla każdego mieszkania.</p>
       </div>
     </div>
+
+    ${subTabsHtml}
 
     <div class="stack-lg">
       <!-- 1. Stawki roczne + kalkulator bazowy -->
@@ -510,6 +580,8 @@ export function renderSettlements(container, ctx) {
       </section>
     </div>
   `;
+
+  bindSubTabs();
 
   // --- Year switching ---
   container.querySelectorAll('[data-select-year]').forEach((btn) => {

@@ -103,6 +103,66 @@ export const api = {
   clearDevOutbox: () =>
     request('/api/dev/outbox', { method: 'DELETE', skipAuthRedirect: true }),
 
+  // Apartments (72 profiles)
+  getApartments: () => request('/api/admin/apartments'),
+  getApartment: (id) => request(`/api/admin/apartments/${encodeURIComponent(id)}`),
+  updateApartment: (id, payload) =>
+    request(`/api/admin/apartments/${encodeURIComponent(id)}`, { method: 'PATCH', body: payload }),
+  inviteApartment: (id, payload) =>
+    request(`/api/admin/apartments/${encodeURIComponent(id)}/invite`, {
+      method: 'POST',
+      body: payload,
+    }),
+  resendApartmentInvite: (id) =>
+    request(`/api/admin/apartments/${encodeURIComponent(id)}/invite/resend`, { method: 'POST' }),
+  cancelApartmentInvite: (id) =>
+    request(`/api/admin/apartments/${encodeURIComponent(id)}/invite`, { method: 'DELETE' }),
+  rejectApartmentRequest: (id, requestId, reason = '') =>
+    request(
+      `/api/admin/apartments/${encodeURIComponent(id)}/requests/${encodeURIComponent(requestId)}/reject`,
+      { method: 'POST', body: { reason } }
+    ),
+  unlinkApartment: (id) =>
+    request(`/api/admin/apartments/${encodeURIComponent(id)}/unlink`, {
+      method: 'POST',
+      body: {},
+    }),
+  assignResidentToApartment: (id, userId) =>
+    request(`/api/admin/apartments/${encodeURIComponent(id)}/assign-resident`, {
+      method: 'POST',
+      body: { userId },
+    }),
+  addApartmentGarage: (id, payload) =>
+    request(`/api/admin/apartments/${encodeURIComponent(id)}/garages`, {
+      method: 'POST',
+      body: payload,
+    }),
+  updateApartmentGarage: (id, garageNumber, payload) =>
+    request(
+      `/api/admin/apartments/${encodeURIComponent(id)}/garages/${encodeURIComponent(garageNumber)}`,
+      { method: 'PATCH', body: payload }
+    ),
+  deleteApartmentGarage: (id, garageNumber) =>
+    request(
+      `/api/admin/apartments/${encodeURIComponent(id)}/garages/${encodeURIComponent(garageNumber)}`,
+      { method: 'DELETE' }
+    ),
+  addApartmentAllotment: (id, payload) =>
+    request(`/api/admin/apartments/${encodeURIComponent(id)}/allotments`, {
+      method: 'POST',
+      body: payload,
+    }),
+  updateApartmentAllotment: (id, allotmentId, payload) =>
+    request(
+      `/api/admin/apartments/${encodeURIComponent(id)}/allotments/${encodeURIComponent(allotmentId)}`,
+      { method: 'PATCH', body: payload }
+    ),
+  deleteApartmentAllotment: (id, allotmentId) =>
+    request(
+      `/api/admin/apartments/${encodeURIComponent(id)}/allotments/${encodeURIComponent(allotmentId)}`,
+      { method: 'DELETE' }
+    ),
+
   // Users
   getUsers: () => request('/api/admin/users'),
   createUser: (payload) => request('/api/admin/users', { method: 'POST', body: payload }),
@@ -154,6 +214,61 @@ export const api = {
     request(`/api/admin/settlements/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   getSampleUrl: (type, year) =>
     `/api/admin/settlements/sample/${encodeURIComponent(type)}?year=${encodeURIComponent(year)}`,
+
+  // Annual meter readings (Dec 31 – Jan 6)
+  getAnnualWindow: () => request('/api/annual-readings/window'),
+  getAdminAnnualReadings: ({ year = null, onlyWithMeters = true } = {}) => {
+    const params = new URLSearchParams();
+    if (year) params.set('year', String(year));
+    params.set('onlyWithMeters', onlyWithMeters ? 'true' : 'false');
+    const qs = params.toString();
+    return request(`/api/admin/annual-readings${qs ? `?${qs}` : ''}`);
+  },
+  setAdminSimulatedDate: (simulatedDate) =>
+    request('/api/admin/annual-readings/simulated-date', {
+      method: 'PUT',
+      body: { simulatedDate },
+    }),
+  deleteAdminAnnualReading: (submissionId) =>
+    request(`/api/admin/annual-readings/${encodeURIComponent(submissionId)}`, {
+      method: 'DELETE',
+    }),
+
+  // Water meters (BMeters HydroLink)
+  importWaterCsv: (file) => {
+    const form = new FormData();
+    form.append('file', file);
+    return request('/api/admin/water/import', { method: 'POST', body: form });
+  },
+  getWaterOverview: (year = null) => {
+    const qs = year ? `?year=${encodeURIComponent(year)}` : '';
+    return request(`/api/admin/water/overview${qs}`);
+  },
+  getWaterApartment: (code, year = null) => {
+    const qs = year ? `?year=${encodeURIComponent(year)}` : '';
+    return request(`/api/admin/water/apartments/${encodeURIComponent(code)}${qs}`);
+  },
+  setWaterAdvance: (code, monthlyAdvance) =>
+    request(`/api/admin/water/apartments/${encodeURIComponent(code)}/advance`, {
+      method: 'PUT',
+      body: { monthlyAdvance },
+    }),
+  getWaterRates: () => request('/api/admin/water/rates'),
+  createWaterRate: (payload) =>
+    request('/api/admin/water/rates', { method: 'POST', body: payload }),
+  updateWaterRate: (id, payload) =>
+    request(`/api/admin/water/rates/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: payload,
+    }),
+  deleteWaterRate: (id) =>
+    request(`/api/admin/water/rates/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  getWaterSettlement: (year = null) => {
+    const qs = year ? `?year=${encodeURIComponent(year)}` : '';
+    return request(`/api/admin/water/settlement${qs}`);
+  },
 };
 
 export function connectNotificationStream({ onConnected, onNotification, onError }) {

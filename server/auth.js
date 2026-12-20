@@ -107,20 +107,38 @@ export function getAuthenticatedUser(req) {
   const store = loadStore();
   const user = store.users.find((u) => u.id === payload.uid);
   if (!user) return null;
-  // Invalidate old sessions when password was changed/reset
   if ((user.tokenVersion ?? 1) !== (payload.tv ?? 1)) return null;
   if (user.emailVerified === false) return null;
-  return publicUser(user);
+  return publicUser(user, store);
 }
 
 export function requireAuth(req, res, next) {
   const user = getAuthenticatedUser(req);
   if (!user) {
     return res.status(401).json({
-      error: 'Brak autoryzacji. Zaloguj się do Panelu Zarządcy.',
+      error: 'Brak autoryzacji. Zaloguj się do konta.',
       code: 'UNAUTHORIZED',
     });
   }
   req.user = user;
   return next();
+}
+
+export function requireRole(...allowedRoles) {
+  const allowed = new Set(allowedRoles);
+  return (req, res, next) => {
+    if (!req.user) {
+      return res.status(401).json({
+        error: 'Brak autoryzacji. Zaloguj się do konta.',
+        code: 'UNAUTHORIZED',
+      });
+    }
+    if (!allowed.has(req.user.role)) {
+      return res.status(403).json({
+        error: 'Brak uprawnień dla tej roli konta.',
+        code: 'FORBIDDEN',
+      });
+    }
+    return next();
+  };
 }

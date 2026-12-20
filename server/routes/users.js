@@ -14,7 +14,7 @@ const VALID_ROLES = new Set(['admin', 'zarzadca']);
 
 router.get('/', (_req, res) => {
   const store = loadStore();
-  res.json({ users: store.users.map(publicUser) });
+  res.json({ users: store.users.filter((u) => VALID_ROLES.has(u.role)).map((u) => publicUser(u, store)) });
 });
 
 router.post('/', async (req, res, next) => {
@@ -105,6 +105,10 @@ router.delete('/:id', (req, res) => {
 
   if (req.user && req.user.id === target.id) {
     return res.status(400).json({ error: 'Nie możesz usunąć aktualnie zalogowanego konta.' });
+  }
+
+  if (!VALID_ROLES.has(target.role)) {
+    return res.status(400).json({ error: 'Kontem mieszkańca zarządzaj w zakładce Mieszkania.' });
   }
 
   if (target.role === 'admin') {

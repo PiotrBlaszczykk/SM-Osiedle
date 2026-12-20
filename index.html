@@ -56,6 +56,10 @@
 
       <div class="nav__tools">
         <button class="nav__tool" type="button" data-fontsize aria-pressed="false" aria-label="Powiększ tekst" title="Powiększ tekst">A<sup>+</sup></button>
+        <a class="nav__admin" href="/mieszkaniec" title="Logowanie i rejestracja w Panelu Mieszkańca">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="7" r="3" fill="none" stroke="currentColor" stroke-width="1.5" /><path d="M4.5 16.5a5.5 5.5 0 0 1 11 0" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
+          <span>Panel Mieszkańca</span>
+        </a>
         <a class="nav__admin" href="/zarzadca" title="Logowanie do Panelu Zarządcy">
           <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="4" y="9" width="12" height="8" rx="2" fill="none" stroke="currentColor" stroke-width="1.5" /><path d="M7 9V6.5a3 3 0 0 1 6 0V9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
           <span>Panel Zarządcy</span>
@@ -74,6 +78,7 @@
         <a href="#mieszkancy">Dla mieszkańców</a>
         <a href="#ogloszenia">Ogłoszenia</a>
         <a href="#kontakt">Kontakt</a>
+        <a class="menu__admin" href="/mieszkaniec">Panel Mieszkańca</a>
         <a class="menu__admin" href="/zarzadca">Panel Zarządcy</a>
       </nav>
     </div>
@@ -168,6 +173,12 @@
               <p>Przeglądy, odczyty liczników i bieżące prace na terenie osiedla.</p>
               <span class="card__go" aria-hidden="true">Przejdź →</span>
             </a>
+            <a class="card" href="/mieszkaniec" data-tilt>
+              <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="11" r="4.5" /><path d="M7.5 25.5a8.5 8.5 0 0 1 17 0" /></svg>
+              <h3>Panel Mieszkańca</h3>
+              <p>Podgląd profilu Twojego mieszkania, stałych opłat miesięcznych oraz aktywacja konta kodem.</p>
+              <span class="card__go" aria-hidden="true">Otwórz panel →</span>
+            </a>
             <button class="card" type="button" data-open-sheet="docs" data-tilt>
               <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M9 4h10l6 6v18H9zM19 4v6h6M13 17h8M13 22h8" /></svg>
               <h3>Dokumenty</h3>
@@ -210,6 +221,7 @@
         <p>© <span data-year></span> Spółdzielnia Mieszkaniowa „Osiedle” w Lasowicach Wielkich</p>
         <p class="footer__meta">
           Makieta na podstawie danych <a href="https://www.openstreetmap.org/copyright" rel="noopener" target="_blank">© OpenStreetMap</a>
+          <a href="/mieszkaniec">Panel Mieszkańca</a>
           <a href="/zarzadca">Panel Zarządcy</a>
           <button class="linklike" type="button" data-motion-toggle>Wyłącz animacje</button>
         </p>

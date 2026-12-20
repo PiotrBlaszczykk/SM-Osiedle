@@ -12,6 +12,237 @@ export const STANDARD_AREAS = [64.7, 78.5];
 export const DEFAULT_ADMIN_EMAIL = 'admin@sm-lasowice.pl';
 export const MAX_CODE_ATTEMPTS = 5;
 
+export const FLOOR_LABELS = ['Parter', 'I piętro', 'II piętro'];
+export const GARAGE_MIN = 1;
+export const GARAGE_MAX = 72;
+export const ALLOTMENT_PARENT_PLOTS = ['71/21', '71/22'];
+export const ALLOTMENT_WATER_LINES = ['1', '2'];
+
+export function sanitizeBasement(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const hasBasement = Boolean(src.hasBasement);
+  return {
+    hasBasement,
+    hasElectricityMeter: hasBasement ? Boolean(src.hasElectricityMeter) : false,
+  };
+}
+
+export function sanitizeGarages(raw) {
+  if (!Array.isArray(raw)) return [];
+  const byNumber = new Map();
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const num = Number.parseInt(item.number, 10);
+    if (!Number.isInteger(num) || num < GARAGE_MIN || num > GARAGE_MAX) continue;
+    byNumber.set(num, {
+      number: num,
+      hasElectricityMeter: Boolean(item.hasElectricityMeter),
+    });
+  }
+  return [...byNumber.values()].sort((a, b) => a.number - b.number);
+}
+
+export function sanitizeAllotmentInput(raw, existingId = null) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const parentPlot = String(src.parentPlot || '').trim();
+  if (!ALLOTMENT_PARENT_PLOTS.includes(parentPlot)) {
+    return {
+      ok: false,
+      error: 'Wybierz działkę macierzystą ogródków działkowych: 71/21 lub 71/22.',
+    };
+  }
+
+  const hasWaterConnection = Boolean(src.hasWaterConnection);
+  let waterLine = null;
+  if (hasWaterConnection) {
+    const rawLine = String(src.waterLine || '').trim();
+    if (!ALLOTMENT_WATER_LINES.includes(rawLine)) {
+      return {
+        ok: false,
+        error: 'Wybierz numer linii wody dla działki: Linia nr 1 lub Linia nr 2.',
+      };
+    }
+    waterLine = rawLine;
+  }
+
+  const hasElectricity = Boolean(src.hasElectricity);
+  let electricityMeters = 0;
+  if (hasElectricity) {
+    const parsedMeters = Number.parseInt(src.electricityMeters, 10);
+    if (parsedMeters !== 1 && parsedMeters !== 2) {
+      return {
+        ok: false,
+        error: 'Wybierz liczbę liczników prądu na działce (1 lub 2).',
+      };
+    }
+    electricityMeters = parsedMeters;
+  }
+
+  return {
+    ok: true,
+    allotment: {
+      id: existingId || `allot-${crypto.randomUUID().slice(0, 8)}`,
+      parentPlot,
+      hasWaterConnection,
+      waterLine,
+      hasElectricity,
+      electricityMeters,
+    },
+  };
+}
+
+export function sanitizeAllotments(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  for (const item of raw) {
+    const check = sanitizeAllotmentInput(item, item?.id || null);
+    if (check.ok) {
+      out.push(check.allotment);
+    }
+  }
+  return out;
+}
+
+export function getUserApartments(store, userId) {
+  if (!store || !userId || !Array.isArray(store.apartments)) return [];
+  return store.apartments
+    .filter((a) => a.ownerUserId === userId)
+    .sort((a, b) => (a.staircase !== b.staircase ? a.staircase - b.staircase : a.unit - b.unit));
+}
+
+export function syncUserApartmentRefs(store, user) {
+  if (!user || user.role !== 'mieszkaniec') return;
+  const owned = getUserApartments(store, user.id);
+  user.apartmentIds = owned.map((a) => a.id);
+  user.apartmentId = owned[0]?.id || null;
+  user.apartmentNumber = owned[0]?.number || null;
+}
+
+export function getBlockForStaircase(staircase) {
+  if (staircase <= 3) return 'A';
+  if (staircase <= 6) return 'B';
+  if (staircase <= 9) return 'C';
+  return 'D';
+}
+
+export function normalizeApartmentNumber(raw) {
+  const cleaned = String(raw || '')
+    .trim()
+    .replace(/^ul\.?\s*/i, '')
+    .replace(/^osiedle\s*/i, '')
+    .replace(/\s+/g, '');
+  const match = cleaned.match(/^(\d{1,2})[/\-](\d{1,2})$/);
+  if (!match) return null;
+  const staircase = Number.parseInt(match[1], 10);
+  const unit = Number.parseInt(match[2], 10);
+  if (staircase < 1 || staircase > 12 || unit < 1 || unit > 6) return null;
+  return `${staircase}/${unit}`;
+}
+
+export function sanitizeDisplaySettings(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  return {
+    showFullName: src.showFullName !== undefined ? Boolean(src.showFullName) : true,
+    showApartmentNumber:
+      src.showApartmentNumber !== undefined ? Boolean(src.showApartmentNumber) : true,
+    showPhone: Boolean(src.showPhone),
+    showEmail: Boolean(src.showEmail),
+  };
+}
+
+export function computeTicketDisplayPreview(user, apartmentNumber = null) {
+  if (!user) return '';
+  const ds = sanitizeDisplaySettings(user.displaySettings);
+  const parts = [];
+  if (ds.showFullName && user.fullName) {
+    parts.push(user.fullName);
+  }
+  if (ds.showApartmentNumber && apartmentNumber) {
+    parts.push(`ul. Osiedle ${apartmentNumber}`);
+  }
+  if (ds.showPhone && user.phone) {
+    parts.push(`tel. ${user.phone}`);
+  }
+  if (ds.showEmail && user.email) {
+    parts.push(user.email);
+  }
+  return parts.length > 0 ? parts.join(' · ') : 'Mieszkaniec (dane ukryte)';
+}
+
+function round2(val) {
+  return Math.round((Number(val || 0) + Number.EPSILON) * 100) / 100;
+}
+
+export function computeApartmentRecurringFees(area, rate) {
+  if (!rate) return null;
+  const a = Number(area) || 0;
+  const exploitation = round2(a * (Number(rate.exploitationFeePerSqm) || 0));
+  const renovation = round2(Number(rate.renovationFundPerApt) || 0);
+  const heatingAdvance = round2(a * (Number(rate.heatingRatePerSqm) || 0));
+  const total = round2(exploitation + renovation + heatingAdvance);
+
+  return {
+    year: rate.year,
+    area: round2(a),
+    rates: {
+      exploitationFeePerSqm: Number(rate.exploitationFeePerSqm) || 0,
+      renovationFundPerApt: Number(rate.renovationFundPerApt) || 0,
+      heatingRatePerSqm: Number(rate.heatingRatePerSqm) || 0,
+    },
+    monthly: {
+      exploitation,
+      renovation,
+      heatingAdvance,
+      total,
+    },
+    annual: {
+      exploitation: round2(exploitation * 12),
+      renovation: round2(renovation * 12),
+      heatingAdvance: round2(heatingAdvance * 12),
+      total: round2(total * 12),
+    },
+    notes: rate.notes || '',
+    updatedAt: rate.updatedAt || null,
+  };
+}
+
+export function createApartmentProfiles(nowIso = new Date().toISOString()) {
+  const apartments = [];
+  for (let staircase = 1; staircase <= 12; staircase += 1) {
+    const block = getBlockForStaircase(staircase);
+    for (let unit = 1; unit <= 6; unit += 1) {
+      const floor = Math.floor((unit - 1) / 2);
+      const isEven = unit % 2 === 0;
+      apartments.push({
+        id: `apt-${staircase}-${unit}`,
+        number: `${staircase}/${unit}`,
+        address: `ul. Osiedle ${staircase}/${unit}`,
+        block,
+        staircase,
+        unit,
+        floor,
+        floorLabel: FLOOR_LABELS[floor] || `${floor} piętro`,
+        // Parzyste po lewej od klatki (większe), nieparzyste po prawej (mniejsze)
+        side: isEven ? 'lewa' : 'prawa',
+        sizeCategory: isEven ? 'wieksze' : 'mniejsze',
+        area: isEven ? 78.5 : 64.7,
+        ownerUserId: null,
+        claimedAt: null,
+        garages: [],
+        basement: {
+          hasBasement: false,
+          hasElectricityMeter: false,
+        },
+        allotments: [],
+        notes: '',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+    }
+  }
+  return apartments;
+}
+
 export function hashPassword(password) {
   const salt = crypto.randomBytes(16).toString('hex');
   const derived = crypto.scryptSync(String(password), salt, 64).toString('hex');
@@ -74,6 +305,7 @@ export function isValidEmail(email) {
 
 function createInitialStore() {
   const now = new Date();
+  const nowIso = now.toISOString();
   const hoursAgo = (h) => new Date(now.getTime() - h * 3600 * 1000).toISOString();
 
   const adminId = 'usr-admin-1';
@@ -171,7 +403,7 @@ function createInitialStore() {
       heatingRatePerSqm: 7.5,
       standardAreas: [...STANDARD_AREAS],
       notes: 'Stawki bazowe na rok 2025 (eksploatacja 2,50 zł/m², remontowy 100 zł, ogrzewanie 7,50 zł/m²).',
-      updatedAt: now.toISOString(),
+      updatedAt: nowIso,
     },
     {
       year: 2026,
@@ -180,12 +412,12 @@ function createInitialStore() {
       heatingRatePerSqm: 6.75,
       standardAreas: [...STANDARD_AREAS],
       notes: 'Stawki na rok 2026 (obniżona zaliczka na ogrzewanie do 6,75 zł/m²).',
-      updatedAt: now.toISOString(),
+      updatedAt: nowIso,
     },
   ];
 
   return {
-    version: 2,
+    version: 4,
     users: [
       {
         id: adminId,
@@ -196,7 +428,7 @@ function createInitialStore() {
         tokenVersion: 1,
         role: 'admin',
         passwordHash: hashPassword('Osiedle2026!'),
-        createdAt: now.toISOString(),
+        createdAt: nowIso,
       },
     ],
     tickets,
@@ -205,12 +437,32 @@ function createInitialStore() {
     settlements: [],
     authCodes: [],
     invitations: [],
+    apartments: createApartmentProfiles(nowIso),
+    apartmentInvitations: [],
+    apartmentRequests: [],
     devOutbox: [],
+    settings: { simulatedDate: null },
+    annualMeterSubmissions: [],
+    waterMeters: [],
+    waterImports: [],
+    waterRates: [
+      {
+        id: "wrate-base-2025",
+        effectiveFrom: "2025-01",
+        coldWaterPricePerM3: 4.46,
+        sewagePricePerM3: 0.0,
+        hotWaterHeatingPricePerM3: 40.0,
+        note: "Stawka bazowa (zimna woda 4,46 zł/m³, ścieki 0,00 zł/m³, podgrzanie CW 40,00 zł/m³)",
+        updatedAt: nowIso,
+      },
+    ],
+    waterAdvances: {},
   };
 }
 
 function migrateStore(store) {
   let dirty = false;
+  const nowIso = new Date().toISOString();
 
   if (!Array.isArray(store.users)) {
     store.users = [];
@@ -248,8 +500,120 @@ function migrateStore(store) {
     store.devOutbox = [];
     dirty = true;
   }
-  if ((store.version ?? 1) < 2) {
-    store.version = 2;
+  if (!store.settings || typeof store.settings !== "object") {
+    store.settings = { simulatedDate: null };
+    dirty = true;
+  } else if (store.settings.simulatedDate === undefined) {
+    store.settings.simulatedDate = null;
+    dirty = true;
+  }
+  if (!Array.isArray(store.annualMeterSubmissions)) {
+    store.annualMeterSubmissions = [];
+    dirty = true;
+  }
+  if (!Array.isArray(store.waterMeters)) {
+    store.waterMeters = [];
+    dirty = true;
+  }
+  if (!Array.isArray(store.waterImports)) {
+    store.waterImports = [];
+    dirty = true;
+  }
+  if (!Array.isArray(store.waterRates) || store.waterRates.length === 0) {
+    store.waterRates = [
+      {
+        id: "wrate-base-2025",
+        effectiveFrom: "2025-01",
+        coldWaterPricePerM3: 4.46,
+        sewagePricePerM3: 0.0,
+        hotWaterHeatingPricePerM3: 40.0,
+        note: "Stawka bazowa (zimna woda 4,46 zł/m³, ścieki 0,00 zł/m³, podgrzanie CW 40,00 zł/m³)",
+        updatedAt: nowIso,
+      },
+    ];
+    dirty = true;
+  } else {
+    for (const r of store.waterRates) {
+      if (typeof r.sewagePricePerM3 !== "number" || !Number.isFinite(r.sewagePricePerM3)) {
+        r.sewagePricePerM3 = 0.0;
+        dirty = true;
+      }
+    }
+  }
+  if (!store.waterAdvances || typeof store.waterAdvances !== "object" || Array.isArray(store.waterAdvances)) {
+    store.waterAdvances = {};
+    dirty = true;
+  }
+
+  if (!Array.isArray(store.apartments) || store.apartments.length === 0) {
+    store.apartments = createApartmentProfiles(nowIso);
+    dirty = true;
+  } else {
+    const defaults = createApartmentProfiles(nowIso);
+    const existingIds = new Set(store.apartments.map((a) => a.id));
+    for (const apt of defaults) {
+      if (!existingIds.has(apt.id)) {
+        store.apartments.push(apt);
+        dirty = true;
+      }
+    }
+  }
+
+  if (!Array.isArray(store.apartmentInvitations)) {
+    store.apartmentInvitations = [];
+    dirty = true;
+  }
+  if (!Array.isArray(store.apartmentRequests)) {
+    store.apartmentRequests = [];
+    dirty = true;
+  }
+
+  for (const apt of store.apartments) {
+    const cleanGarages = sanitizeGarages(apt.garages);
+    if (JSON.stringify(cleanGarages) !== JSON.stringify(apt.garages || null)) {
+      apt.garages = cleanGarages;
+      dirty = true;
+    }
+    const cleanBasement = sanitizeBasement(apt.basement);
+    if (JSON.stringify(cleanBasement) !== JSON.stringify(apt.basement || null)) {
+      apt.basement = cleanBasement;
+      dirty = true;
+    }
+    const cleanAllotments = sanitizeAllotments(apt.allotments);
+    if (JSON.stringify(cleanAllotments) !== JSON.stringify(apt.allotments || null)) {
+      apt.allotments = cleanAllotments;
+      dirty = true;
+    }
+  }
+
+  for (const user of store.users) {
+    if (user.role === 'mieszkaniec') {
+      if (user.apartmentId) {
+        const legacyApt = store.apartments.find((a) => a.id === user.apartmentId);
+        if (legacyApt && !legacyApt.ownerUserId) {
+          legacyApt.ownerUserId = user.id;
+          dirty = true;
+        }
+      }
+      const owned = getUserApartments(store, user.id);
+      const nextIds = owned.map((a) => a.id);
+      const nextPrimaryId = owned[0]?.id || null;
+      const nextPrimaryNum = owned[0]?.number || null;
+      if (
+        JSON.stringify(user.apartmentIds || []) !== JSON.stringify(nextIds) ||
+        user.apartmentId !== nextPrimaryId ||
+        user.apartmentNumber !== nextPrimaryNum
+      ) {
+        user.apartmentIds = nextIds;
+        user.apartmentId = nextPrimaryId;
+        user.apartmentNumber = nextPrimaryNum;
+        dirty = true;
+      }
+    }
+  }
+
+  if ((store.version ?? 1) < 4) {
+    store.version = 4;
     dirty = true;
   }
 
@@ -286,8 +650,8 @@ export function saveStore(store) {
   fs.renameSync(tmpPath, STORE_PATH);
 }
 
-export function publicUser(user) {
-  return {
+export function publicUser(user, store = null) {
+  const base = {
     id: user.id,
     username: user.username,
     fullName: user.fullName,
@@ -296,6 +660,45 @@ export function publicUser(user) {
     role: user.role,
     createdAt: user.createdAt,
   };
+
+  if (user.role === 'mieszkaniec') {
+    const owned = store ? getUserApartments(store, user.id) : [];
+    const apartmentIds =
+      owned.length > 0
+        ? owned.map((a) => a.id)
+        : Array.isArray(user.apartmentIds) && user.apartmentIds.length > 0
+          ? user.apartmentIds
+          : user.apartmentId
+            ? [user.apartmentId]
+            : [];
+    const apartmentNumbers =
+      owned.length > 0
+        ? owned.map((a) => a.number)
+        : user.apartmentNumber
+          ? [user.apartmentNumber]
+          : [];
+    const primaryAptId = apartmentIds[0] || null;
+    const primaryAptNumber = apartmentNumbers[0] || null;
+    const previewAptLabel = apartmentNumbers.length > 0 ? apartmentNumbers.join(', ') : primaryAptNumber;
+    const displaySettings = sanitizeDisplaySettings(user.displaySettings);
+    return {
+      ...base,
+      firstName: user.firstName || '',
+      lastName: user.lastName || '',
+      phone: user.phone || '',
+      apartmentId: primaryAptId,
+      apartmentNumber: primaryAptNumber,
+      apartmentIds,
+      apartmentNumbers,
+      displaySettings,
+      ticketDisplayPreview: computeTicketDisplayPreview(
+        { ...user, displaySettings },
+        previewAptLabel
+      ),
+    };
+  }
+
+  return base;
 }
 
 export function publicInvitation(inv) {

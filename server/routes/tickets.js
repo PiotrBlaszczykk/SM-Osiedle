@@ -1,23 +1,10 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import { loadStore, saveStore } from '../store.js';
+import { addSseClient, broadcastNotification, removeSseClient } from '../notifications.js';
 
 const router = Router();
 const VALID_STATUSES = new Set(['nowe', 'w_trakcie', 'zakonczone']);
-
-// Connected SSE listeners for live notifications
-const sseClients = new Set();
-
-function broadcastNotification(payload) {
-  const data = `event: notification\ndata: ${JSON.stringify(payload)}\n\n`;
-  for (const res of sseClients) {
-    try {
-      res.write(data);
-    } catch {
-      sseClients.delete(res);
-    }
-  }
-}
 
 const SIMULATED_POOL = [
   {
@@ -197,19 +184,19 @@ router.get('/notifications/stream', (req, res) => {
   const unreadCount = store.notifications.filter((n) => !n.read).length;
   res.write(`event: connected\ndata: ${JSON.stringify({ unreadCount })}\n\n`);
 
-  sseClients.add(res);
+  addSseClient(res);
   const keepalive = setInterval(() => {
     try {
       res.write(': ping\n\n');
     } catch {
       clearInterval(keepalive);
-      sseClients.delete(res);
+      removeSseClient(res);
     }
   }, 25000);
 
   req.on('close', () => {
     clearInterval(keepalive);
-    sseClients.delete(res);
+    removeSseClient(res);
   });
 });
 

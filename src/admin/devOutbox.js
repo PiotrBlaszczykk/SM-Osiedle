@@ -5,6 +5,7 @@ const TYPE_META = {
   invitation: { label: 'Zaproszenie', cls: 'badge--info' },
   password_reset: { label: 'Reset hasła', cls: 'badge--warn' },
   email_verification: { label: 'Weryfikacja', cls: 'badge--positive' },
+  resident_registration: { label: 'Kod mieszkania', cls: 'badge--positive' },
 };
 
 async function copyText(text) {
