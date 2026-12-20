@@ -43,6 +43,7 @@ async function request(url, options = {}) {
       `Błąd serwera (${res.status}).`;
     const err = new Error(message);
     err.status = res.status;
+    err.code = data?.code || null;
     err.data = data;
     throw err;
   }
@@ -50,21 +51,71 @@ async function request(url, options = {}) {
   return data;
 }
 
-// Auth
 export const api = {
+  // Public Auth & Config
+  getAuthConfig: () => request('/api/auth/config', { skipAuthRedirect: true }),
   getMe: () => request('/api/auth/me', { skipAuthRedirect: true }),
-  login: (username, password) =>
+  login: (identifier, password) =>
     request('/api/auth/login', {
       method: 'POST',
-      body: { username, password },
+      body: { identifier, password },
       skipAuthRedirect: true,
     }),
   logout: () => request('/api/auth/logout', { method: 'POST', skipAuthRedirect: true }),
+  forgotPassword: (email) =>
+    request('/api/auth/forgot-password', {
+      method: 'POST',
+      body: { email },
+      skipAuthRedirect: true,
+    }),
+  resetPassword: ({ email, code, newPassword }) =>
+    request('/api/auth/reset-password', {
+      method: 'POST',
+      body: { email, code, newPassword },
+      skipAuthRedirect: true,
+    }),
+  verifyEmail: ({ email, code }) =>
+    request('/api/auth/verify-email', {
+      method: 'POST',
+      body: { email, code },
+      skipAuthRedirect: true,
+    }),
+  resendVerification: (email) =>
+    request('/api/auth/resend-verification', {
+      method: 'POST',
+      body: { email },
+      skipAuthRedirect: true,
+    }),
+  acceptInvitation: ({ email, code, username, password }) =>
+    request('/api/auth/accept-invitation', {
+      method: 'POST',
+      body: {
+        email,
+        code,
+        ...(username ? { username } : {}),
+        password,
+      },
+      skipAuthRedirect: true,
+    }),
+
+  // Dev Outbox (dev_outbox mode only)
+  getDevOutbox: () => request('/api/dev/outbox', { skipAuthRedirect: true }),
+  clearDevOutbox: () =>
+    request('/api/dev/outbox', { method: 'DELETE', skipAuthRedirect: true }),
 
   // Users
   getUsers: () => request('/api/admin/users'),
   createUser: (payload) => request('/api/admin/users', { method: 'POST', body: payload }),
   deleteUser: (id) => request(`/api/admin/users/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  // Invitations
+  getInvitations: () => request('/api/admin/invitations'),
+  createInvitation: (payload) =>
+    request('/api/admin/invitations', { method: 'POST', body: payload }),
+  resendInvitation: (id) =>
+    request(`/api/admin/invitations/${encodeURIComponent(id)}/resend`, { method: 'POST' }),
+  cancelInvitation: (id) =>
+    request(`/api/admin/invitations/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
   // Tickets
   getTickets: (status) => {

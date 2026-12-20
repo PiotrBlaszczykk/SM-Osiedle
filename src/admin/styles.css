@@ -440,6 +440,243 @@ button {
   color: var(--text-muted);
 }
 
+.alert--positive {
+  border: 1px solid var(--positive-border);
+  background: var(--positive-bg);
+  color: #a7f3d0;
+}
+
+.field-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.text-link {
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--text-muted);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: rgba(255, 255, 255, 0.22);
+  transition: color 0.18s var(--ease), text-decoration-color 0.18s var(--ease);
+}
+
+.text-link:hover {
+  color: #ffffff;
+  text-decoration-color: rgba(255, 255, 255, 0.7);
+}
+
+.input--code {
+  font-family: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+  font-size: 1.38rem;
+  font-weight: 600;
+  letter-spacing: 0.36em;
+  text-align: center;
+  padding: 12px 14px;
+}
+
+.auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 18px 0 14px;
+  color: var(--text-dim);
+  font-size: 0.78rem;
+}
+
+.auth-divider::before,
+.auth-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+
+.auth-links-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.checkbox-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.checkbox-row input[type='checkbox'] {
+  width: 17px;
+  height: 17px;
+  accent-color: #dfe4ec;
+  cursor: pointer;
+}
+
+/* ---------- DEV Outbox Floating Button & Modal ---------- */
+.dev-outbox-fab {
+  position: fixed;
+  left: 18px;
+  bottom: 18px;
+  z-index: 110;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  height: 40px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: rgba(14, 16, 22, 0.94);
+  backdrop-filter: blur(14px);
+  color: #e9edf4;
+  font-size: 0.82rem;
+  font-weight: 560;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  transition: transform 0.2s var(--ease), border-color 0.2s var(--ease), background 0.2s var(--ease);
+}
+
+.dev-outbox-fab:hover {
+  transform: translateY(-1px);
+  border-color: rgba(255, 255, 255, 0.42);
+  background: rgba(22, 25, 34, 0.98);
+  color: #ffffff;
+}
+
+.dev-outbox-fab__count {
+  min-width: 22px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--silver-grad);
+  color: #050608;
+  font-size: 0.72rem;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 130;
+  background: rgba(2, 3, 5, 0.76);
+  backdrop-filter: blur(10px);
+  display: grid;
+  place-items: center;
+  padding: 20px;
+}
+
+.modal-dialog {
+  width: min(640px, 100%);
+  max-height: min(82vh, 720px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 20px;
+  border: 1px solid var(--border-strong);
+  background: #0d0f14;
+  box-shadow: 0 32px 90px rgba(0, 0, 0, 0.82), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.modal-dialog__head {
+  padding: 18px 20px 14px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.modal-dialog__body {
+  padding: 0 20px 20px;
+  overflow-y: auto;
+  flex: 1;
+}
+
+.outbox-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.outbox-card {
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.025);
+  padding: 14px 16px;
+}
+
+.outbox-card__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.outbox-card__subject {
+  margin: 8px 0 0;
+  font-size: 0.88rem;
+  color: var(--text-muted);
+}
+
+.outbox-code-box {
+  margin-top: 12px;
+  padding: 11px 14px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-strong);
+  background: rgba(255, 255, 255, 0.04);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.outbox-code-box__label {
+  display: block;
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-dim);
+}
+
+.outbox-code-box__val {
+  font-family: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+  font-size: 1.35rem;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  color: #ffffff;
+}
+
+.outbox-card__details {
+  margin-top: 10px;
+  font-size: 0.8rem;
+  color: var(--text-dim);
+}
+
+.outbox-card__details summary {
+  cursor: pointer;
+  user-select: none;
+}
+
+.outbox-card__pre {
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-xs);
+  background: #07080b;
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  font-family: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+  font-size: 0.77rem;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 /* ---------- Login Gate ---------- */
 .login-page {
   min-height: 100vh;
@@ -815,7 +1052,7 @@ button {
 .sidebar {
   border-right: 1px solid var(--border);
   background: rgba(10, 11, 15, 0.72);
-  padding: 20px 14px;
+  padding: 20px 14px 76px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;

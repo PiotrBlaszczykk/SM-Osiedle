@@ -9,6 +9,8 @@ export const STORE_PATH = path.join(DATA_DIR, 'store.json');
 export const SECRET_PATH = path.join(DATA_DIR, '.secret');
 
 export const STANDARD_AREAS = [64.7, 78.5];
+export const DEFAULT_ADMIN_EMAIL = 'admin@sm-lasowice.pl';
+export const MAX_CODE_ATTEMPTS = 5;
 
 export function hashPassword(password) {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -39,6 +41,35 @@ export function getOrCreateSecret() {
   const secret = crypto.randomBytes(32).toString('hex');
   fs.writeFileSync(SECRET_PATH, `${secret}\n`, { mode: 0o600 });
   return secret;
+}
+
+const CODE_SECRET = getOrCreateSecret();
+
+export function generateSixDigitCode() {
+  return String(crypto.randomInt(100000, 1000000));
+}
+
+export function hashVerificationCode(purpose, email, code) {
+  const normalizedEmail = String(email || '').trim().toLowerCase();
+  const cleanCode = String(code || '').trim();
+  return crypto
+    .createHmac('sha256', CODE_SECRET)
+    .update(`${purpose}:${normalizedEmail}:${cleanCode}`)
+    .digest('hex');
+}
+
+export function verifyVerificationCode(purpose, email, code, expectedHash) {
+  if (!expectedHash || typeof expectedHash !== 'string') return false;
+  const candidate = hashVerificationCode(purpose, email, code);
+  const a = Buffer.from(candidate, 'hex');
+  const b = Buffer.from(expectedHash, 'hex');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+export function isValidEmail(email) {
+  const clean = String(email || '').trim();
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(clean) && clean.length <= 120;
 }
 
 function createInitialStore() {
@@ -154,12 +185,15 @@ function createInitialStore() {
   ];
 
   return {
-    version: 1,
+    version: 2,
     users: [
       {
         id: adminId,
         username: 'admin',
         fullName: 'Administrator Spółdzielni',
+        email: DEFAULT_ADMIN_EMAIL,
+        emailVerified: true,
+        tokenVersion: 1,
         role: 'admin',
         passwordHash: hashPassword('Osiedle2026!'),
         createdAt: now.toISOString(),
@@ -169,7 +203,57 @@ function createInitialStore() {
     notifications,
     rates,
     settlements: [],
+    authCodes: [],
+    invitations: [],
+    devOutbox: [],
   };
+}
+
+function migrateStore(store) {
+  let dirty = false;
+
+  if (!Array.isArray(store.users)) {
+    store.users = [];
+    dirty = true;
+  }
+
+  for (const user of store.users) {
+    if (user.username === 'admin' && !user.email) {
+      user.email = DEFAULT_ADMIN_EMAIL;
+      dirty = true;
+    }
+    if (user.email === undefined) {
+      user.email = null;
+      dirty = true;
+    }
+    if (typeof user.emailVerified !== 'boolean') {
+      user.emailVerified = true;
+      dirty = true;
+    }
+    if (typeof user.tokenVersion !== 'number' || !Number.isInteger(user.tokenVersion)) {
+      user.tokenVersion = 1;
+      dirty = true;
+    }
+  }
+
+  if (!Array.isArray(store.authCodes)) {
+    store.authCodes = [];
+    dirty = true;
+  }
+  if (!Array.isArray(store.invitations)) {
+    store.invitations = [];
+    dirty = true;
+  }
+  if (!Array.isArray(store.devOutbox)) {
+    store.devOutbox = [];
+    dirty = true;
+  }
+  if ((store.version ?? 1) < 2) {
+    store.version = 2;
+    dirty = true;
+  }
+
+  return dirty;
 }
 
 let cachedStore = null;
@@ -181,6 +265,9 @@ export function loadStore() {
     try {
       const raw = fs.readFileSync(STORE_PATH, 'utf8');
       cachedStore = JSON.parse(raw);
+      if (migrateStore(cachedStore)) {
+        saveStore(cachedStore);
+      }
       return cachedStore;
     } catch {
       // Fall through to re-seed if corrupted
@@ -204,7 +291,24 @@ export function publicUser(user) {
     id: user.id,
     username: user.username,
     fullName: user.fullName,
+    email: user.email || null,
+    emailVerified: Boolean(user.emailVerified),
     role: user.role,
     createdAt: user.createdAt,
+  };
+}
+
+export function publicInvitation(inv) {
+  return {
+    id: inv.id,
+    email: inv.email,
+    fullName: inv.fullName,
+    role: inv.role,
+    status: inv.status,
+    invitedBy: inv.invitedBy,
+    expiresAt: inv.expiresAt,
+    acceptedAt: inv.acceptedAt || null,
+    createdAt: inv.createdAt,
+    updatedAt: inv.updatedAt,
   };
 }

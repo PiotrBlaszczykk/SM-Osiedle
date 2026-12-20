@@ -4,6 +4,7 @@ import './styles.css';
 
 import { api, connectNotificationStream, setUnauthorizedHandler } from './api.js';
 import { escapeHtml, formatDateTime } from './calc.js';
+import { createDevOutboxController } from './devOutbox.js';
 import { renderLogin } from './views/login.js';
 import { renderDashboard } from './views/dashboard.js';
 import { renderSettlements } from './views/settlements.js';
@@ -12,6 +13,7 @@ import { renderUsers } from './views/users.js';
 
 const appEl = document.getElementById('app');
 const toastRoot = document.getElementById('toast-root');
+const devOutboxRoot = document.getElementById('dev-outbox-root');
 
 const VALID_TABS = new Set(['pulpit', 'rozliczenia', 'zgloszenia', 'konta']);
 
@@ -20,10 +22,12 @@ if (largeText) document.documentElement.classList.add('large-text');
 
 const state = {
   user: null,
+  mailMode: 'smtp',
   activeTab: readInitialTab(),
   notifOpen: false,
   sseConnected: false,
   users: [],
+  invitations: [],
   rates: [],
   tickets: [],
   ticketsCounts: { total: 0, nowe: 0, w_trakcie: 0, zakonczone: 0 },
@@ -88,6 +92,8 @@ function showToast({ title, message = '', variant = 'info', actionLabel = '', on
   }
 }
 
+const devOutbox = createDevOutboxController(devOutboxRoot, { showToast });
+
 function closeSse() {
   if (typeof disconnectSse === 'function') {
     disconnectSse();
@@ -121,6 +127,9 @@ function renderLoginGate() {
     onSuccess: async (user) => {
       state.user = user;
       await initAuthenticatedSession();
+    },
+    onMailSent: () => {
+      devOutbox.refresh();
     },
   });
 }
@@ -158,6 +167,13 @@ async function refreshData(scope = { all: true }) {
     tasks.push(
       api.getUsers().then((d) => {
         state.users = d.users || [];
+      })
+    );
+  }
+  if (scope.all || scope.invitations) {
+    tasks.push(
+      api.getInvitations().then((d) => {
+        state.invitations = d.invitations || [];
       })
     );
   }
@@ -287,6 +303,7 @@ function renderActiveView(viewRoot) {
     actions,
     showToast,
     refreshData,
+    devOutbox,
     renderView: () => renderShell(),
   };
 
@@ -435,7 +452,7 @@ function renderShell() {
             <span class="topbar__home-label">Strona główna</span>
           </a>
 
-          <div class="user-pill" title="${escapeHtml(user.fullName)} (@${escapeHtml(user.username)})">
+          <div class="user-pill" title="${escapeHtml(user.fullName)} (${escapeHtml(user.email || user.username)})">
             <span class="user-pill__avatar" aria-hidden="true">${escapeHtml(getInitials(user.fullName, user.username))}</span>
             <span class="user-pill__info">
               <span class="user-pill__name">${escapeHtml(user.fullName)}</span>
@@ -569,6 +586,7 @@ async function initAuthenticatedSession() {
   renderBoot();
   try {
     await refreshData({ all: true });
+    devOutbox.refresh();
     startSse();
   } catch (err) {
     if (err.status === 401) {
@@ -582,6 +600,15 @@ async function initAuthenticatedSession() {
 
 async function boot() {
   renderBoot();
+
+  try {
+    const cfg = await api.getAuthConfig();
+    state.mailMode = cfg?.mailMode || 'smtp';
+    await devOutbox.init(state.mailMode);
+  } catch {
+    state.mailMode = 'smtp';
+  }
+
   try {
     const me = await api.getMe();
     if (me?.authenticated && me.user) {

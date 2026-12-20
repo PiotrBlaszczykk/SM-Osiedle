@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { Router } from 'express';
 import {
   clearSessionCookie,
@@ -5,21 +6,126 @@ import {
   getAuthenticatedUser,
   setSessionCookie,
 } from '../auth.js';
-import { loadStore, publicUser, verifyPassword } from '../store.js';
+import { getMailMode, sendMail } from '../mailer.js';
+import {
+  MAX_CODE_ATTEMPTS,
+  generateSixDigitCode,
+  hashPassword,
+  hashVerificationCode,
+  isValidEmail,
+  loadStore,
+  publicUser,
+  saveStore,
+  verifyPassword,
+  verifyVerificationCode,
+} from '../store.js';
 
 const router = Router();
 
+const PASSWORD_RESET_TTL_MS = 15 * 60 * 1000; // 15 min
+const EMAIL_VERIFY_TTL_MS = 30 * 60 * 1000; // 30 min
+
+function normalizeCode(raw) {
+  return String(raw || '').replace(/\s+/g, '').trim();
+}
+
+function deriveUniqueUsername(store, email) {
+  const localPart = String(email || 'zarzadca')
+    .split('@')[0]
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, '.')
+    .replace(/^\.+|\.+$/g, '')
+    .slice(0, 24);
+
+  const base = localPart.length >= 3 ? localPart : `zarzadca_${localPart || 'sm'}`;
+  let candidate = base;
+  let suffix = 1;
+  while (store.users.some((u) => u.username.toLowerCase() === candidate.toLowerCase())) {
+    candidate = `${base.slice(0, 26)}${suffix}`;
+    suffix += 1;
+  }
+  return candidate;
+}
+
+export async function issueVerificationCodeForUser(store, user) {
+  const now = Date.now();
+  const normalizedEmail = user.email.toLowerCase();
+
+  // Invalidate older unused email verification codes for this user
+  for (const entry of store.authCodes) {
+    if (
+      entry.type === 'email_verification' &&
+      !entry.usedAt &&
+      entry.email.toLowerCase() === normalizedEmail
+    ) {
+      entry.usedAt = new Date(now).toISOString();
+    }
+  }
+
+  const code = generateSixDigitCode();
+  store.authCodes.push({
+    id: `code-${crypto.randomUUID().slice(0, 8)}`,
+    type: 'email_verification',
+    userId: user.id,
+    email: user.email,
+    codeHash: hashVerificationCode('email_verification', user.email, code),
+    attempts: 0,
+    maxAttempts: MAX_CODE_ATTEMPTS,
+    expiresAt: new Date(now + EMAIL_VERIFY_TTL_MS).toISOString(),
+    usedAt: null,
+    createdAt: new Date(now).toISOString(),
+  });
+  saveStore(store);
+
+  await sendMail({
+    to: user.email,
+    type: 'email_verification',
+    code,
+    subject: 'SM „OSIEDLE” — Kod potwierdzenia adresu e-mail',
+    text: [
+      `Witaj ${user.fullName},`,
+      '',
+      'Aby potwierdzić swój adres e-mail w Panelu Zarządcy SM „OSIEDLE” Lasowice Wielkie, wpisz poniższy 6-cyfrowy kod:',
+      '',
+      `Kod weryfikacyjny: ${code}`,
+      '',
+      'Kod jest ważny przez 30 minut i można go użyć jednorazowo.',
+      'Jeśli to nie Ty prosiłeś o potwierdzenie konta, zignoruj tę wiadomość.',
+    ].join('\n'),
+  });
+}
+
+router.get('/config', (_req, res) => {
+  return res.json({ mailMode: getMailMode() });
+});
+
 router.post('/login', (req, res) => {
-  const { username, password } = req.body || {};
-  if (!username || !password) {
-    return res.status(400).json({ error: 'Podaj login oraz hasło.' });
+  const { identifier, username, password } = req.body || {};
+  const loginInput = String(identifier ?? username ?? '').trim();
+  if (!loginInput || !password) {
+    return res.status(400).json({ error: 'Podaj login lub adres e-mail oraz hasło.' });
   }
+
   const store = loadStore();
-  const normalized = String(username).trim().toLowerCase();
-  const user = store.users.find((u) => u.username.toLowerCase() === normalized);
+  const normalized = loginInput.toLowerCase();
+  const user = store.users.find(
+    (u) =>
+      u.username.toLowerCase() === normalized ||
+      (u.email && u.email.toLowerCase() === normalized)
+  );
+
   if (!user || !verifyPassword(String(password), user.passwordHash)) {
-    return res.status(401).json({ error: 'Nieprawidłowy login lub hasło.' });
+    return res.status(401).json({ error: 'Nieprawidłowy login/e-mail lub hasło.' });
   }
+
+  if (user.emailVerified === false) {
+    return res.status(403).json({
+      error: 'Adres e-mail nie został jeszcze potwierdzony. Wpisz 6-cyfrowy kod z wiadomości e-mail.',
+      code: 'EMAIL_NOT_VERIFIED',
+      email: user.email,
+    });
+  }
+
   const token = createSessionToken(user);
   setSessionCookie(res, token);
   return res.json({
@@ -43,6 +149,314 @@ router.get('/me', (req, res) => {
     });
   }
   return res.json({ authenticated: true, user });
+});
+
+router.post('/forgot-password', async (req, res, next) => {
+  try {
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const neutralMessage =
+      'Jeśli konto o podanym adresie istnieje, wysłaliśmy 6-cyfrowy kod.';
+
+    if (!isValidEmail(email)) {
+      return res.json({ ok: true, message: neutralMessage });
+    }
+
+    const store = loadStore();
+    const user = store.users.find((u) => u.email && u.email.toLowerCase() === email);
+    if (!user) {
+      return res.json({ ok: true, message: neutralMessage });
+    }
+
+    const now = Date.now();
+    for (const entry of store.authCodes) {
+      if (
+        entry.type === 'password_reset' &&
+        !entry.usedAt &&
+        entry.email.toLowerCase() === email
+      ) {
+        entry.usedAt = new Date(now).toISOString();
+      }
+    }
+
+    const code = generateSixDigitCode();
+    store.authCodes.push({
+      id: `code-${crypto.randomUUID().slice(0, 8)}`,
+      type: 'password_reset',
+      userId: user.id,
+      email: user.email,
+      codeHash: hashVerificationCode('password_reset', user.email, code),
+      attempts: 0,
+      maxAttempts: MAX_CODE_ATTEMPTS,
+      expiresAt: new Date(now + PASSWORD_RESET_TTL_MS).toISOString(),
+      usedAt: null,
+      createdAt: new Date(now).toISOString(),
+    });
+    saveStore(store);
+
+    await sendMail({
+      to: user.email,
+      type: 'password_reset',
+      code,
+      subject: 'SM „OSIEDLE” — Kod do resetowania hasła',
+      text: [
+        `Witaj ${user.fullName},`,
+        '',
+        'Otrzymaliśmy prośbę o ustawienie nowego hasła do Panelu Zarządcy SM „OSIEDLE” Lasowice Wielkie.',
+        '',
+        `Jednorazowy kod resetu hasła: ${code}`,
+        '',
+        'Kod jest ważny przez 15 minut. Po zmianie hasła wszystkie wcześniejsze sesje zostaną wylogowane.',
+        'Jeśli to nie Ty zleciłeś zmianę hasła, zignoruj tę wiadomość.',
+      ].join('\n'),
+    });
+
+    return res.json({ ok: true, message: neutralMessage });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.post('/reset-password', (req, res) => {
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  const code = normalizeCode(req.body?.code);
+  const newPassword = String(req.body?.newPassword || '');
+
+  if (!isValidEmail(email) || !/^\d{6}$/.test(code)) {
+    return res.status(400).json({ error: 'Podaj poprawny adres e-mail i 6-cyfrowy kod.' });
+  }
+  if (newPassword.length < 6) {
+    return res.status(400).json({ error: 'Nowe hasło musi mieć co najmniej 6 znaków.' });
+  }
+
+  const store = loadStore();
+  const entry = [...store.authCodes]
+    .reverse()
+    .find(
+      (c) =>
+        c.type === 'password_reset' &&
+        !c.usedAt &&
+        c.email.toLowerCase() === email
+    );
+
+  if (!entry) {
+    return res.status(400).json({ error: 'Kod jest nieprawidłowy lub wygasł. Wyślij nowy kod.' });
+  }
+
+  if (Date.now() > new Date(entry.expiresAt).getTime()) {
+    entry.usedAt = new Date().toISOString();
+    saveStore(store);
+    return res.status(400).json({ error: 'Kod wygasł. Poproś o nowy 6-cyfrowy kod.' });
+  }
+
+  if (entry.attempts >= (entry.maxAttempts ?? MAX_CODE_ATTEMPTS)) {
+    entry.usedAt = new Date().toISOString();
+    saveStore(store);
+    return res.status(400).json({ error: 'Przekroczono limit błędnych prób. Wyślij nowy kod.' });
+  }
+
+  if (!verifyVerificationCode('password_reset', email, code, entry.codeHash)) {
+    entry.attempts += 1;
+    if (entry.attempts >= (entry.maxAttempts ?? MAX_CODE_ATTEMPTS)) {
+      entry.usedAt = new Date().toISOString();
+    }
+    saveStore(store);
+    return res.status(400).json({ error: 'Nieprawidłowy 6-cyfrowy kod.' });
+  }
+
+  const user = store.users.find((u) => u.id === entry.userId);
+  if (!user) {
+    return res.status(400).json({ error: 'Nie znaleziono konta powiązanego z tym kodem.' });
+  }
+
+  user.passwordHash = hashPassword(newPassword);
+  user.tokenVersion = (user.tokenVersion ?? 1) + 1;
+  entry.usedAt = new Date().toISOString();
+  saveStore(store);
+
+  clearSessionCookie(res);
+  return res.json({
+    ok: true,
+    message: 'Hasło zostało zmienione. Wszystkie poprzednie sesje zostały wylogowane.',
+  });
+});
+
+router.post('/verify-email', (req, res) => {
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  const code = normalizeCode(req.body?.code);
+
+  if (!isValidEmail(email) || !/^\d{6}$/.test(code)) {
+    return res.status(400).json({ error: 'Podaj poprawny adres e-mail i 6-cyfrowy kod.' });
+  }
+
+  const store = loadStore();
+  const entry = [...store.authCodes]
+    .reverse()
+    .find(
+      (c) =>
+        c.type === 'email_verification' &&
+        !c.usedAt &&
+        c.email.toLowerCase() === email
+    );
+
+  if (!entry) {
+    return res.status(400).json({ error: 'Kod weryfikacyjny jest nieprawidłowy lub wygasł.' });
+  }
+
+  if (Date.now() > new Date(entry.expiresAt).getTime()) {
+    entry.usedAt = new Date().toISOString();
+    saveStore(store);
+    return res.status(400).json({ error: 'Kod weryfikacyjny wygasł. Wyślij nowy kod.' });
+  }
+
+  if (entry.attempts >= (entry.maxAttempts ?? MAX_CODE_ATTEMPTS)) {
+    entry.usedAt = new Date().toISOString();
+    saveStore(store);
+    return res.status(400).json({ error: 'Przekroczono limit błędnych prób. Wyślij nowy kod.' });
+  }
+
+  if (!verifyVerificationCode('email_verification', email, code, entry.codeHash)) {
+    entry.attempts += 1;
+    if (entry.attempts >= (entry.maxAttempts ?? MAX_CODE_ATTEMPTS)) {
+      entry.usedAt = new Date().toISOString();
+    }
+    saveStore(store);
+    return res.status(400).json({ error: 'Nieprawidłowy 6-cyfrowy kod.' });
+  }
+
+  const user = store.users.find((u) => u.id === entry.userId);
+  if (!user) {
+    return res.status(400).json({ error: 'Nie znaleziono konta dla tego kodu.' });
+  }
+
+  user.emailVerified = true;
+  entry.usedAt = new Date().toISOString();
+  saveStore(store);
+
+  return res.json({
+    ok: true,
+    user: publicUser(user),
+    message: 'Adres e-mail został potwierdzony. Możesz się teraz zalogować.',
+  });
+});
+
+router.post('/resend-verification', async (req, res, next) => {
+  try {
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const neutralMessage =
+      'Jeśli konto oczekuje na potwierdzenie, wysłaliśmy nowy 6-cyfrowy kod.';
+
+    if (!isValidEmail(email)) {
+      return res.json({ ok: true, message: neutralMessage });
+    }
+
+    const store = loadStore();
+    const user = store.users.find((u) => u.email && u.email.toLowerCase() === email);
+    if (!user || user.emailVerified !== false) {
+      return res.json({ ok: true, message: neutralMessage });
+    }
+
+    await issueVerificationCodeForUser(store, user);
+    return res.json({ ok: true, message: neutralMessage });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.post('/accept-invitation', (req, res) => {
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  const code = normalizeCode(req.body?.code);
+  const rawUsername = req.body?.username !== undefined ? String(req.body.username).trim() : '';
+  const password = String(req.body?.password || '');
+
+  if (!isValidEmail(email) || !/^\d{6}$/.test(code)) {
+    return res.status(400).json({ error: 'Podaj poprawny adres e-mail i 6-cyfrowy kod zaproszenia.' });
+  }
+  if (password.length < 6) {
+    return res.status(400).json({ error: 'Hasło musi mieć co najmniej 6 znaków.' });
+  }
+
+  const store = loadStore();
+  const invitation = [...store.invitations]
+    .reverse()
+    .find((inv) => inv.status === 'pending' && inv.email.toLowerCase() === email);
+
+  if (!invitation) {
+    return res.status(400).json({
+      error: 'Nie znaleziono aktywnego zaproszenia dla tego adresu e-mail.',
+    });
+  }
+
+  if (Date.now() > new Date(invitation.expiresAt).getTime()) {
+    invitation.status = 'expired';
+    invitation.updatedAt = new Date().toISOString();
+    saveStore(store);
+    return res.status(400).json({ error: 'Zaproszenie wygasło. Poproś administratora o ponowną wysyłkę.' });
+  }
+
+  if (invitation.attempts >= (invitation.maxAttempts ?? MAX_CODE_ATTEMPTS)) {
+    invitation.status = 'expired';
+    invitation.updatedAt = new Date().toISOString();
+    saveStore(store);
+    return res.status(400).json({ error: 'Przekroczono limit błędnych prób. Poproś o nowe zaproszenie.' });
+  }
+
+  if (!verifyVerificationCode('invitation', email, code, invitation.codeHash)) {
+    invitation.attempts += 1;
+    if (invitation.attempts >= (invitation.maxAttempts ?? MAX_CODE_ATTEMPTS)) {
+      invitation.status = 'expired';
+    }
+    invitation.updatedAt = new Date().toISOString();
+    saveStore(store);
+    return res.status(400).json({ error: 'Nieprawidłowy 6-cyfrowy kod zaproszenia.' });
+  }
+
+  if (store.users.some((u) => u.email && u.email.toLowerCase() === email)) {
+    return res.status(409).json({ error: 'Konto z tym adresem e-mail już istnieje.' });
+  }
+
+  let finalUsername = '';
+  if (rawUsername) {
+    if (!/^[a-zA-Z0-9._-]{3,32}$/.test(rawUsername)) {
+      return res.status(400).json({
+        error: 'Login musi mieć od 3 do 32 znaków (litery, cyfry, kropka, myślnik, podkreślenie).',
+      });
+    }
+    if (store.users.some((u) => u.username.toLowerCase() === rawUsername.toLowerCase())) {
+      return res.status(409).json({ error: `Login „${rawUsername}” jest już zajęty.` });
+    }
+    finalUsername = rawUsername;
+  } else {
+    finalUsername = deriveUniqueUsername(store, email);
+  }
+
+  const nowIso = new Date().toISOString();
+  const newUser = {
+    id: `usr-${crypto.randomUUID().slice(0, 8)}`,
+    username: finalUsername,
+    fullName: invitation.fullName,
+    email: invitation.email,
+    emailVerified: true,
+    tokenVersion: 1,
+    role: invitation.role,
+    passwordHash: hashPassword(password),
+    createdAt: nowIso,
+  };
+
+  store.users.push(newUser);
+  invitation.status = 'accepted';
+  invitation.acceptedAt = nowIso;
+  invitation.updatedAt = nowIso;
+  saveStore(store);
+
+  const token = createSessionToken(newUser);
+  setSessionCookie(res, token);
+
+  return res.status(201).json({
+    ok: true,
+    authenticated: true,
+    user: publicUser(newUser),
+    token,
+  });
 });
 
 export default router;

@@ -24,6 +24,7 @@ export function createSessionToken(user) {
     uid: user.id,
     username: user.username,
     role: user.role,
+    tv: user.tokenVersion ?? 1,
     iat: nowSec,
     exp: nowSec + SESSION_TTL_SEC,
   };
@@ -106,6 +107,9 @@ export function getAuthenticatedUser(req) {
   const store = loadStore();
   const user = store.users.find((u) => u.id === payload.uid);
   if (!user) return null;
+  // Invalidate old sessions when password was changed/reset
+  if ((user.tokenVersion ?? 1) !== (payload.tv ?? 1)) return null;
+  if (user.emailVerified === false) return null;
   return publicUser(user);
 }
 
