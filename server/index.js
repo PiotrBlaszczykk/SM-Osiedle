@@ -30,7 +30,14 @@ loadStore();
 
 const app = express();
 app.disable('x-powered-by');
+app.set('trust proxy', 1);
 app.use(express.json({ limit: '5mb' }));
+
+// Prevent CDN / proxy caching of dynamic API responses
+app.use('/api', (_req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store');
+  next();
+});
 
 // Public health check
 app.get('/api/health', (_req, res) => {

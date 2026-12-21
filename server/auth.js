@@ -82,6 +82,8 @@ export function extractTokenFromRequest(req) {
   return null;
 }
 
+const IS_PROD = process.env.NODE_ENV === 'production';
+
 export function setSessionCookie(res, token) {
   const parts = [
     `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
@@ -90,14 +92,20 @@ export function setSessionCookie(res, token) {
     'SameSite=Lax',
     `Max-Age=${SESSION_TTL_SEC}`,
   ];
+  if (IS_PROD) parts.push('Secure');
   res.setHeader('Set-Cookie', parts.join('; '));
 }
 
 export function clearSessionCookie(res) {
-  res.setHeader(
-    'Set-Cookie',
-    `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`
-  );
+  const parts = [
+    `${SESSION_COOKIE_NAME}=`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    'Max-Age=0',
+  ];
+  if (IS_PROD) parts.push('Secure');
+  res.setHeader('Set-Cookie', parts.join('; '));
 }
 
 export function getAuthenticatedUser(req) {

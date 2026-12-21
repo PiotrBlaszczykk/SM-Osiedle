@@ -38,7 +38,27 @@
   ],
   "rewrites": [
     {
-      "source": "/((?!assets/|.*\\..*).*)",
+      "source": "/api/:path*",
+      "destination": "https://sm-osiedle-api.onrender.com/api/:path*"
+    },
+    {
+      "source": "/zarzadca",
+      "destination": "/zarzadca.html"
+    },
+    {
+      "source": "/zarzadca/",
+      "destination": "/zarzadca.html"
+    },
+    {
+      "source": "/mieszkaniec",
+      "destination": "/mieszkaniec.html"
+    },
+    {
+      "source": "/mieszkaniec/",
+      "destination": "/mieszkaniec.html"
+    },
+    {
+      "source": "/((?!assets/|api/|.*\\..*).*)",
       "destination": "/index.html"
     }
   ]

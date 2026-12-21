@@ -4,7 +4,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-export const DATA_DIR = path.join(__dirname, 'data');
+export const DATA_DIR = process.env.DATA_DIR
+  ? path.resolve(process.env.DATA_DIR)
+  : path.join(__dirname, 'data');
 export const STORE_PATH = path.join(DATA_DIR, 'store.json');
 export const SECRET_PATH = path.join(DATA_DIR, '.secret');
 
@@ -264,6 +266,10 @@ export function ensureDataDir() {
 }
 
 export function getOrCreateSecret() {
+  const envSecret = (process.env.SESSION_SECRET || '').trim();
+  if (envSecret.length >= 32) {
+    return envSecret;
+  }
   ensureDataDir();
   if (fs.existsSync(SECRET_PATH)) {
     const existing = fs.readFileSync(SECRET_PATH, 'utf8').trim();
@@ -427,7 +433,7 @@ function createInitialStore() {
         emailVerified: true,
         tokenVersion: 1,
         role: 'admin',
-        passwordHash: hashPassword('Osiedle2026!'),
+        passwordHash: hashPassword((process.env.ADMIN_INITIAL_PASSWORD || '').trim() || 'Osiedle2026!'),
         createdAt: nowIso,
       },
     ],

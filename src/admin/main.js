@@ -139,15 +139,27 @@ function handleUnauthorized() {
 
 setUnauthorizedHandler(handleUnauthorized);
 
+let bootHintTimer = null;
+
 function renderBoot() {
+  if (bootHintTimer) clearTimeout(bootHintTimer);
   appEl.innerHTML = `
     <div class="boot-screen">
       <div class="boot-card">
         <span class="spinner" aria-hidden="true"></span>
-        <span>Weryfikacja sesji Panelu Zarządcy…</span>
+        <div>
+          <span>Weryfikacja sesji Panelu Zarządcy…</span>
+          <div data-boot-hint hidden style="margin-top:4px;font-size:0.78rem;color:var(--text-muted);">
+            Wybudzanie serwera demo — pierwsze wczytanie może potrwać do kilkudziesięciu sekund…
+          </div>
+        </div>
       </div>
     </div>
   `;
+  bootHintTimer = setTimeout(() => {
+    const hint = appEl.querySelector('[data-boot-hint]');
+    if (hint) hint.hidden = false;
+  }, 4000);
 }
 
 function renderLoginGate() {

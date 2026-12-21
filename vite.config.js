@@ -17,9 +17,6 @@ function zarzadcaRewritePlugin() {
         } else if (pathname === '/mieszkaniec' || pathname === '/mieszkaniec/') {
           const query = url.includes('?') ? url.slice(url.indexOf('?')) : '';
           req.url = `/mieszkaniec.html${query}`;
-        } else if (pathname === '/mieszkaniec' || pathname === '/mieszkaniec/') {
-          const query = url.includes('?') ? url.slice(url.indexOf('?')) : '';
-          req.url = `/mieszkaniec.html${query}`;
         }
         next();
       });
@@ -31,6 +28,9 @@ function zarzadcaRewritePlugin() {
         if (pathname === '/zarzadca' || pathname === '/zarzadca/') {
           const query = url.includes('?') ? url.slice(url.indexOf('?')) : '';
           req.url = `/zarzadca.html${query}`;
+        } else if (pathname === '/mieszkaniec' || pathname === '/mieszkaniec/') {
+          const query = url.includes('?') ? url.slice(url.indexOf('?')) : '';
+          req.url = `/mieszkaniec.html${query}`;
         }
         next();
       });

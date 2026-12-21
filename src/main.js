@@ -416,7 +416,12 @@ function setLoaderProgress(pct) {
   if (barEl) barEl.style.width = `${clamped}%`;
 }
 
+function wakeBackend() {
+  fetch('/api/health', { cache: 'no-store' }).catch(() => {});
+}
+
 async function boot() {
+  wakeBackend();
   setLoaderProgress(18);
 
   try {
