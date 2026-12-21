@@ -10,7 +10,8 @@
     "preview": "vite preview --host",
     "osm": "node scripts/fetch-osm.mjs",
     "dev:api": "node server/index.js",
-    "dev:all": "concurrently -n api,web -c cyan,green \"npm run dev:api\" \"npm run dev\""
+    "dev:all": "concurrently -n api,web -c cyan,green \"npm run dev:api\" \"npm run dev\"",
+    "mail:test": "node scripts/test-smtp.mjs"
   },
   "engines": {
     "node": ">=18"
