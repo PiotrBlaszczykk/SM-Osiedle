@@ -165,6 +165,8 @@ function formatResidentRecord(rawRecord) {
     waterAndSewage: decrypted.waterAndSewage,
     otherCharges: decrypted.otherCharges,
     summary: decrypted.summary,
+    nextYearEstimate: decrypted.nextYearEstimate ?? null,
+    notes: decrypted.notes ?? null,
     warnings: decrypted.warnings,
     data: decrypted.data,
     pdfUrl: `/api/resident/annual-settlements/${encodeURIComponent(rawRecord.id)}/pdf`,

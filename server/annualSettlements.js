@@ -1,4 +1,4 @@
-﻿import crypto from 'node:crypto';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -38,6 +38,14 @@ export function parsePolishNumber(raw) {
   return Number.isFinite(num) ? num : null;
 }
 
+function foldPolish(str) {
+  return String(str || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/ł/g, 'l')
+    .replace(/Ł/g, 'L');
+}
+
 /**
  * Extracts numeric tokens (supporting Polish comma decimals and optional thousands spacing)
  * and optional placeholder tokens ('x', 'X', '-', '—').
@@ -61,6 +69,14 @@ function tokenizeRowCells(str, includePlaceholders = false) {
   return out;
 }
 
+function isPureValueLine(str) {
+  const cleaned = String(str || '')
+    .replace(/[\u00A0\u202F\s]+/g, ' ')
+    .trim();
+  if (!cleaned) return false;
+  return /^(?:[-−–]?\d+(?:[.,]\d+)?|[xX—–-])(?:\s+(?:[-−–]?\d+(?:[.,]\d+)?|[xX—–-]))*$/.test(cleaned);
+}
+
 function parsePolishDateToIso(raw) {
   const m = String(raw || '').match(/(\d{1,2})\.(\d{1,2})\.(\d{4})/);
   if (!m) return null;
@@ -80,8 +96,7 @@ function normalizePdfLines(rawText) {
 }
 
 /**
- * Merges superscript artifacts like "m" + "2" or "m" + "3" + "]" onto the preceding line
- * so labels like "Woda zimna ZW [m3]" and "2,50 zł za 1m2" are easy to match.
+ * Merges standalone superscript lines ("2" / "3" / "]") onto preceding unit lines.
  */
 function mergeSuperscriptLines(lines) {
   const merged = [];
@@ -103,24 +118,144 @@ function mergeSuperscriptLines(lines) {
   return merged;
 }
 
+/**
+ * Coordinate-aware PDF page renderer for pdf-parse.
+ * Reconstructs true visual reading order (top-to-bottom, left-to-right) even when
+ * Excel/LibreOffice PDF exporters emit cells out of order or without inter-cell spaces.
+ */
+function renderPageByLayout(pageData) {
+  return pageData
+    .getTextContent({ normalizeWhitespace: false, disableCombineTextItems: false })
+    .then((textContent) => {
+      const items = [];
+      for (const item of textContent.items || []) {
+        const str = String(item.str || '');
+        if (!str.trim()) continue;
+        const transform = Array.isArray(item.transform) ? item.transform : [10, 0, 0, 10, 0, 0];
+        const x = Number(transform[4]) || 0;
+        const y = Number(transform[5]) || 0;
+        const fontSize = Math.max(Math.abs(transform[0]) || 0, Math.abs(transform[3]) || 0, 6);
+        const width =
+          typeof item.width === 'number' && item.width > 0
+            ? item.width
+            : str.length * fontSize * 0.5;
+        items.push({ str, x, y, width, fontSize, consumed: false });
+      }
+
+      // Pre-pass: attach floating superscript "2" / "3" items directly to their matching "1m" or "[m ]" base item
+      for (const sup of items) {
+        const t = sup.str.trim();
+        if (t !== '2' && t !== '3') continue;
+        let bestBase = null;
+        let bestDist = Infinity;
+        for (const base of items) {
+          if (base === sup || base.consumed) continue;
+          const dy = sup.y - base.y;
+          if (dy < -1 || dy > 9) continue;
+          const hasMUnit =
+            (t === '2' && /(?:1\s*m|za\s*m)\s*$/i.test(base.str)) ||
+            (t === '3' && /\[m\s*\]?\s*$/i.test(base.str));
+          if (!hasMUnit) continue;
+          const baseRight = base.x + base.width;
+          const dx = Math.abs(sup.x - baseRight);
+          const insideBracket = sup.x >= base.x && sup.x <= baseRight + base.fontSize * 1.2;
+          if (insideBracket && dx < bestDist) {
+            bestDist = dx;
+            bestBase = base;
+          }
+        }
+        if (bestBase) {
+          if (t === '3' && /\[m\s*\]\s*$/i.test(bestBase.str)) {
+            bestBase.str = bestBase.str.replace(/\[m\s*\]\s*$/i, '[m3]');
+          } else if (t === '3' && /\[m\s*$/i.test(bestBase.str)) {
+            bestBase.str = bestBase.str.replace(/\[m\s*$/i, '[m3');
+          } else if (t === '2' && /(1\s*m|za\s*m)\s*$/i.test(bestBase.str)) {
+            bestBase.str = bestBase.str.replace(/(1\s*m|za\s*m)\s*$/i, '$12');
+          }
+          sup.consumed = true;
+        }
+      }
+
+      const active = items.filter((it) => !it.consumed);
+
+      // Sort top-to-bottom (descending Y), then left-to-right (ascending X)
+      active.sort((a, b) => {
+        if (Math.abs(b.y - a.y) > 2.5) return b.y - a.y;
+        return a.x - b.x;
+      });
+
+      // Cluster into horizontal visual rows
+      const rows = [];
+      for (const item of active) {
+        let placed = false;
+        for (const row of rows) {
+          const dy = Math.abs(item.y - row.y);
+          if (dy <= Math.max(3.5, row.fontSize * 0.45)) {
+            row.items.push(item);
+            placed = true;
+            break;
+          }
+        }
+        if (!placed) {
+          rows.push({ y: item.y, fontSize: item.fontSize, items: [item] });
+        }
+      }
+
+      rows.sort((a, b) => b.y - a.y);
+
+      const lines = rows.map((row) => {
+        row.items.sort((a, b) => a.x - b.x);
+        let line = '';
+        let prevEnd = null;
+        for (const it of row.items) {
+          const text = it.str.replace(/[\u00A0\u202F]/g, ' ');
+          if (prevEnd !== null) {
+            const gap = it.x - prevEnd;
+            const prevTrim = line.trimEnd();
+            const nextTrim = text.trimStart();
+            const isSup =
+              (nextTrim === '2' || nextTrim === '3') &&
+              /(?:1m|\[m)$/i.test(prevTrim) &&
+              gap < it.fontSize * 0.8;
+            const isCloseBracket =
+              nextTrim === ']' && /\[m[23]$/i.test(prevTrim) && gap < it.fontSize * 0.8;
+
+            if (isSup || isCloseBracket) {
+              line = prevTrim + nextTrim;
+            } else if (gap > it.fontSize * 0.9) {
+              line = prevTrim + '  ' + nextTrim;
+            } else if (gap > it.fontSize * 0.12) {
+              line = prevTrim + ' ' + nextTrim;
+            } else if (
+              /(?:,\d{2,3}|(?<![A-Za-z])[xX])$/.test(prevTrim) &&
+              /^[-−–\dA-Za-zxX]/.test(nextTrim)
+            ) {
+              // Prevent glued adjacent Excel cells (e.g. "76,02"+"92,50" or "7958,16"+"A")
+              line = prevTrim + '  ' + nextTrim;
+            } else {
+              line += text;
+            }
+          } else {
+            line = text.trimStart();
+          }
+          prevEnd = Math.max(prevEnd ?? 0, it.x + it.width);
+        }
+        return line.trim();
+      });
+
+      return lines.filter(Boolean).join('\n');
+    });
+}
+
 function extractAptFromFilename(originalFilename) {
   if (!originalFilename) return null;
   const base = path.basename(String(originalFilename), path.extname(String(originalFilename)));
-  // Look for patterns like "10_2", "10-2", "10/2" near the end or separated by whitespace/punctuation
   const matches = [...base.matchAll(/(?:^|[\s._-])(\d{1,2})[_/\-](\d{1,2})(?=$|[\s._-])/g)];
   for (let i = matches.length - 1; i >= 0; i--) {
     const norm = normalizeApartmentNumber(`${matches[i][1]}/${matches[i][2]}`);
     if (norm) return norm;
   }
   return null;
-}
-
-function foldPolish(str) {
-  return String(str || '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/ł/g, 'l')
-    .replace(/Ł/g, 'L');
 }
 
 function findLineIndex(lines, regex, startFrom = 0) {
@@ -130,27 +265,44 @@ function findLineIndex(lines, regex, startFrom = 0) {
   return -1;
 }
 
+/**
+ * Locates numeric/placeholder row cells associated with a table row label.
+ * Supports:
+ * 1) Values on the SAME line after the label
+ * 2) Pure value line IMMEDIATELY BEFORE the label (common in Excel PDFs where numbers are vertically centered above bottom-aligned [m3] labels)
+ * 3) Values on the line(s) IMMEDIATELY AFTER the label
+ */
 function getRowValuesAfterLabel(lines, labelRegex, startFrom = 0, includePlaceholders = false) {
   const idx = findLineIndex(lines, labelRegex, startFrom);
   if (idx === -1) return { idx: -1, tokens: [] };
 
-  // Check if values are on the same line after the label, else look at subsequent lines
   const rawLine = lines[idx];
-  const sameLineRest = (labelRegex.test(rawLine)
-    ? rawLine.replace(labelRegex, '')
-    : foldPolish(rawLine).replace(labelRegex, '')
+  const sameLineRest = (
+    labelRegex.test(rawLine)
+      ? rawLine.replace(labelRegex, '')
+      : foldPolish(rawLine).replace(labelRegex, '')
   ).trim();
   const sameTokens = tokenizeRowCells(sameLineRest, includePlaceholders);
   if (sameTokens.length >= 3) {
     return { idx, tokens: sameTokens };
   }
 
+  // Check immediately preceding pure-value line (Excel vertical offset on [m3] rows)
+  if (idx > startFrom && isPureValueLine(lines[idx - 1])) {
+    const prevTokens = tokenizeRowCells(lines[idx - 1], includePlaceholders);
+    if (prevTokens.length >= 3) {
+      return { idx: idx - 1, tokens: prevTokens };
+    }
+  }
+
+  // Check subsequent lines
   for (let j = idx + 1; j < Math.min(lines.length, idx + 4); j++) {
     const nextTokens = tokenizeRowCells(lines[j], includePlaceholders);
     if (nextTokens.length >= 3) {
       return { idx: j, tokens: nextTokens };
     }
   }
+
   return { idx, tokens: sameTokens };
 }
 
@@ -176,7 +328,6 @@ function parseElectricityRow(lines, labelRegex, startFrom) {
   }
 
   // Fallback 6-column layout (without 'x' spacer column):
-  // [meterStart, meterDismantle, meterEnd, usage, rate, cost]
   if (tokens.length === 6) {
     const [meterStart, meterDismantle, meterEnd, usage, rate, cost] = tokens;
     return {
@@ -191,7 +342,6 @@ function parseElectricityRow(lines, labelRegex, startFrom) {
   }
 
   // Fallback 5-column layout (no dismantle column):
-  // [meterStart, meterEnd, usage, rate, cost]
   if (tokens.length === 5) {
     const [meterStart, meterEnd, usage, rate, cost] = tokens;
     return {
@@ -214,7 +364,6 @@ export function parseAnnualSettlementText(rawText, options = {}) {
 
   const rawLines = normalizePdfLines(rawText);
   const lines = mergeSuperscriptLines(rawLines);
-  const joined = lines.join('\n');
 
   // --- 1. Header ---
   let year = null;
@@ -225,7 +374,7 @@ export function parseAnnualSettlementText(rawText, options = {}) {
     const hLine = lines[headerLineIdx];
     const yMatch = hLine.match(/Rozliczenie\s+(?:za\s+rok\s+)?(\d{4})/i);
     if (yMatch) year = Number.parseInt(yMatch[1], 10);
-    const dMatch = hLine.match(/Stan\s+na(?:\s+dzień)?\s+(\d{1,2}\.\d{1,2}\.\d{4})/i);
+    const dMatch = foldPolish(hLine).match(/Stan\s+na(?:\s+dzien)?\s+(\d{1,2}\.\d{1,2}\.\d{4})/i);
     if (dMatch) asOfDate = parsePolishDateToIso(dMatch[1]);
   }
 
@@ -241,50 +390,65 @@ export function parseAnnualSettlementText(rawText, options = {}) {
     asOfDate = `${year}-12-31`;
   }
 
-  // Cooperative info
-  const coopIdx = findLineIndex(lines, /Spoldzielnia\s+Mieszkaniowa/i);
   const fixedStartIdx = findLineIndex(lines, /Staly\s+czynsz/i);
+  const headerStart = headerLineIdx !== -1 ? headerLineIdx + 1 : 0;
+  const headerEnd =
+    fixedStartIdx !== -1 && fixedStartIdx > headerStart
+      ? fixedStartIdx
+      : Math.min(lines.length, headerStart + 6);
+  const headerLines = lines.slice(headerStart, headerEnd);
+  const headerBlock = headerLines.join('\n');
 
+  // Extract cooperative info from header block (works whether side-by-side or stacked)
   let cooperativeName = null;
   let cooperativeAddress = null;
   let cooperativeNip = null;
 
-  if (coopIdx !== -1) {
-    cooperativeName = lines[coopIdx];
-    const coopBlockEnd = fixedStartIdx !== -1 && fixedStartIdx > coopIdx ? fixedStartIdx : Math.min(lines.length, coopIdx + 4);
-    const coopBlock = lines.slice(coopIdx, coopBlockEnd).join(' ');
-    const nipMatch = coopBlock.match(/NIP[:\s]*([\d-]{10,15})/i);
-    if (nipMatch) cooperativeNip = nipMatch[1];
-    const addrMatch = coopBlock.match(/(\d{2}-\d{3}\s+[^,]+?)(?:,\s*NIP|$)/i);
-    if (addrMatch) cooperativeAddress = addrMatch[1].trim();
+  const coopNameMatch = headerBlock.match(/(Sp[oó]łdzielnia\s+Mieszkaniowa(?:\s+[„"'][^„"'\n]+[”"'])?)/i);
+  if (coopNameMatch) {
+    cooperativeName = coopNameMatch[1].trim();
+  }
+  const nipMatch = headerBlock.match(/NIP[:\s]*([\d-]{10,15})/i);
+  if (nipMatch) {
+    cooperativeNip = nipMatch[1].trim();
+  }
+  const addrMatch = headerBlock.match(/(\d{2}-\d{3}\s+[^,\n]+?)(?:,\s*NIP|$|\n)/i);
+  if (addrMatch) {
+    cooperativeAddress = addrMatch[1].trim();
   }
 
-  // Owner name & apartment code: between headerLineIdx and coopIdx (or fixedStartIdx)
+  // Strip cooperative details from header lines to cleanly isolate ownerName & apartmentCode
   let ownerName = null;
   let apartmentCode = null;
-  const identityStart = headerLineIdx !== -1 ? headerLineIdx + 1 : 0;
-  const identityEnd =
-    coopIdx !== -1 && coopIdx > identityStart
-      ? coopIdx
-      : fixedStartIdx !== -1 && fixedStartIdx > identityStart
-        ? fixedStartIdx
-        : Math.min(lines.length, identityStart + 4);
-
-  const identityLines = lines.slice(identityStart, identityEnd);
   const nameParts = [];
-  for (const line of identityLines) {
-    const aptMatch = line.match(/(?:^|\s)(\d{1,2}\s*[/\-]\s*\d{1,2})(?=\s|$)/);
+  for (const rawLine of headerLines) {
+    let cleaned = rawLine;
+    if (cooperativeName) {
+      cleaned = cleaned.replace(cooperativeName, ' ');
+    }
+    cleaned = cleaned
+      .replace(/Sp[oó]łdzielnia\s+Mieszkaniowa(?:\s+[„"'][^„"']+[”"'])?/gi, ' ')
+      .replace(/\d{2}-\d{3}\s+[^,]+(?:,\s*NIP[:\s]*[\d-]*)?/gi, ' ')
+      .replace(/\bNIP[:\s]*[\d-]*/gi, ' ');
+    if (cooperativeNip) {
+      cleaned = cleaned.replace(cooperativeNip, ' ');
+    }
+    cleaned = cleaned.replace(/\s+/g, ' ').trim();
+    if (!cleaned) continue;
+
+    const aptMatch = cleaned.match(/(?:^|\s)(\d{1,2}\s*[/\-]\s*\d{1,2})(?=\s|$)/);
     if (!apartmentCode && aptMatch) {
       const candidate = normalizeApartmentNumber(aptMatch[1]);
       if (candidate) {
         apartmentCode = candidate;
-        const remainder = line.replace(aptMatch[0], ' ').replace(/\s+/g, ' ').trim();
+        const remainder = cleaned.replace(aptMatch[0], ' ').replace(/\s+/g, ' ').trim();
         if (remainder) nameParts.push(remainder);
         continue;
       }
     }
-    nameParts.push(line);
+    nameParts.push(cleaned);
   }
+
   if (nameParts.length > 0) {
     ownerName = nameParts.join(' ').replace(/\s+/g, ' ').trim();
   }
@@ -311,11 +475,17 @@ export function parseAnnualSettlementText(rawText, options = {}) {
   );
   const sectionAText = foldPolish(sectionALines.join('\n'));
 
-  const explMatch = sectionAText.match(/fundusz\s+eksploatacyjny[^\d]*([\d\s,.]+)\s*zl/i);
-  const renoMatch = sectionAText.match(/fundusz\s+remontowy[^\d]*([\d\s,.]+)\s*zl([^\n]*)/i);
-  const heatMatch = sectionAText.match(/centralne\s+ogrzewanie[^\d]*([\d\s,.]+)\s*zl/i);
   const monthlyMatch = sectionAText.match(/miesiecznie\s+([\d\s,.]+)/i);
   const annualMatch = sectionAText.match(/rocznie\s+([\d\s,.]+)(?:\s+A\b)?/i);
+
+  // Strip right-column totals before parsing left-column per-m2 rates (handles side-by-side layout!)
+  const sectionALeftText = sectionAText
+    .replace(/miesiecznie\s+[\d\s,.]+/gi, ' ')
+    .replace(/rocznie\s+[\d\s,.]+(?:\s+A\b)?/gi, ' ');
+
+  const explMatch = sectionALeftText.match(/fundusz\s*eksploatacyjny[^\d]*([\d\s,.]+)\s*zl/i);
+  const renoMatch = sectionALeftText.match(/fundusz\s*remontowy[^\d]*([\d\s,.]+)\s*zl([^\n]*)/i);
+  const heatMatch = sectionALeftText.match(/centralne\s*ogrzewanie[^\d]*([\d\s,.]+)\s*zl/i);
 
   const exploitationRatePerM2 = explMatch ? round2(parsePolishNumber(explMatch[1])) : null;
   const renovationRateRaw = renoMatch ? round2(parsePolishNumber(renoMatch[1])) : null;
@@ -355,26 +525,54 @@ export function parseAnnualSettlementText(rawText, options = {}) {
   const zwLabelIdx = findLineIndex(sectionBLines, /^Woda\s+zimna\s+ZW/i);
   const sewageLabelIdx = findLineIndex(sectionBLines, /^Scieki\b/i);
 
-  // Cold water header block (between start of section B and ZW row)
-  const zwHeaderRaw = sectionBLines
-    .slice(0, zwLabelIdx !== -1 ? zwLabelIdx : sectionBLines.length)
-    .join(' ');
+  // Cold water header block (exclude pure-value row if it sits right before ZW label)
+  let zwHeaderEnd = zwLabelIdx !== -1 ? zwLabelIdx : sectionBLines.length;
+  if (zwHeaderEnd > 0 && isPureValueLine(sectionBLines[zwHeaderEnd - 1])) {
+    zwHeaderEnd -= 1;
+  }
+  const zwHeaderRaw = sectionBLines.slice(0, zwHeaderEnd).join(' ');
   const zwHeaderText = foldPolish(zwHeaderRaw);
+
   const zwDates = [...zwHeaderText.matchAll(/(\d{1,2}\.\d{1,2}\.\d{4})/g)].map((m) =>
     parsePolishDateToIso(m[1])
   );
-  const zwTierRates = [...zwHeaderText.matchAll(/w\s+cenie\s+([\d,.]+)\s*zl/gi)].map((m) =>
+
+  let zwTierRates = [...zwHeaderText.matchAll(/w\s+cenie\s+([\d,.]+)\s*zl/gi)].map((m) =>
     round2(parsePolishNumber(m[1]))
   );
-  const zwPeriodLabels = [
-    ...zwHeaderRaw.matchAll(/Op[lł]ata\s+za\s+okres\s+([a-ząćęłńóśźż]+\s*-\s*[a-ząćęłńóśźż]+)/gi),
-  ].map((m) => m[1].replace(/\s*-\s*/, ' - '));
+  if (zwTierRates.length === 0) {
+    zwTierRates = [...zwHeaderText.matchAll(/cenie\s+([\d,.]+)/gi)].map((m) =>
+      round2(parsePolishNumber(m[1]))
+    );
+  }
+  if (zwTierRates.length === 0) {
+    zwTierRates = [...zwHeaderText.matchAll(/(\d+[,.]\d{2})\s*zl\b/gi)].map((m) =>
+      round2(parsePolishNumber(m[1]))
+    );
+  }
 
-  const zwRow = getRowValuesAfterLabel(sectionBLines, /^Woda\s+zimna\s+ZW(?:\s*\[m3\])?/i, 0, true);
+  const zwPeriodLabels = [];
+  const monthNames =
+    'styczeń|styczen|luty|marzec|kwiecień|kwiecien|maj|czerwiec|lipiec|sierpień|sierpien|wrzesień|wrzesien|październik|pazdziernik|listopad|grudzień|grudzien';
+  const periodPairRe = new RegExp(`(${monthNames})\\s*-\\s*(?:Kwota\\s+)?(${monthNames})`, 'gi');
+  for (const m of zwHeaderRaw.matchAll(periodPairRe)) {
+    zwPeriodLabels.push(`${m[1].toLowerCase()} - ${m[2].toLowerCase()}`);
+  }
+  if (zwPeriodLabels.length < 2 && /stycze[nń]\s*-/i.test(zwHeaderRaw) && /kwiecie[nń]/i.test(zwHeaderRaw)) {
+    if (!zwPeriodLabels.some((p) => /stycze/i.test(p))) {
+      zwPeriodLabels.unshift('styczeń - kwiecień');
+    }
+  }
+
+  const zwRow = getRowValuesAfterLabel(
+    sectionBLines,
+    /^Woda\s+zimna\s+ZW(?:\s*\[m\s*3?\s*\])?/i,
+    0,
+    true
+  );
   let coldWater = null;
 
   if (zwRow.tokens.length >= 8) {
-    // 2-tier layout (e.g. 2025 with mid-year rate change)
     const [
       meterStart,
       meterMid,
@@ -387,6 +585,10 @@ export function parseAnnualSettlementText(rawText, options = {}) {
     ] = zwRow.tokens;
     const u1 = usagePeriod1 !== null ? round2(usagePeriod1) : 0;
     const u2 = usagePeriod2 !== null ? round2(usagePeriod2) : 0;
+    const c1 = costPeriod1 !== null ? round2(costPeriod1) : 0;
+    const c2 = costPeriod2 !== null ? round2(costPeriod2) : 0;
+    const r1 = zwTierRates[0] ?? (u1 > 0 ? round2(c1 / u1) : null);
+    const r2 = zwTierRates[1] ?? (u2 > 0 ? round2(c2 / u2) : null);
     const totalUsage = round2(u1 + u2);
     coldWater = {
       pricingMode: 'two_tier',
@@ -398,12 +600,12 @@ export function parseAnnualSettlementText(rawText, options = {}) {
       meterStart: meterStart !== null ? round2(meterStart) : null,
       meterMid: meterMid !== null ? round2(meterMid) : null,
       usagePeriod1: u1,
-      ratePeriod1: zwTierRates[0] ?? null,
-      costPeriod1: costPeriod1 !== null ? round2(costPeriod1) : 0,
+      ratePeriod1: r1,
+      costPeriod1: c1,
       meterEnd: meterEnd !== null ? round2(meterEnd) : null,
       usagePeriod2: u2,
-      ratePeriod2: zwTierRates[1] ?? null,
-      costPeriod2: costPeriod2 !== null ? round2(costPeriod2) : 0,
+      ratePeriod2: r2,
+      costPeriod2: c2,
       totalUsage,
       rate: null,
       cost: cost !== null ? round2(cost) : 0,
@@ -418,7 +620,6 @@ export function parseAnnualSettlementText(rawText, options = {}) {
       );
     }
   } else if (zwRow.tokens.length >= 5) {
-    // 1-tier layout (single rate all year, e.g. future 2026+)
     const [meterStart, meterEnd, usage, rate, cost] = zwRow.tokens;
     const u = usage !== null ? round2(usage) : 0;
     const r = rate !== null ? round2(rate) : zwTierRates[0] ?? null;
@@ -450,13 +651,12 @@ export function parseAnnualSettlementText(rawText, options = {}) {
   // Hot water CW
   const cwRow = getRowValuesAfterLabel(
     sectionBLines,
-    /^Woda\s+goraca\s+CW(?:\s*\[m3\])?/i,
-    cwLabelIdx !== -1 ? cwLabelIdx : 0,
+    /^Woda\s+goraca\s+CW(?:\s*\[m\s*3?\s*\])?/i,
+    cwLabelIdx !== -1 ? Math.max(0, cwLabelIdx - 1) : 0,
     true
   );
   let hotWater = null;
   if (cwRow.tokens.length >= 8) {
-    // Future 2-tier hot water support just in case
     const [meterStart, meterMid, u1, meterEnd, u2, c1, c2, cost] = cwRow.tokens;
     const usage = round2((u1 || 0) + (u2 || 0));
     hotWater = {
@@ -490,7 +690,7 @@ export function parseAnnualSettlementText(rawText, options = {}) {
   const sewageRow = getRowValuesAfterLabel(
     sectionBLines,
     /^Scieki(?:\s*\([^)]*\))?/i,
-    sewageLabelIdx !== -1 ? sewageLabelIdx : 0,
+    sewageLabelIdx !== -1 ? Math.max(0, sewageLabelIdx - 1) : 0,
     true
   );
   let sewage = null;
@@ -514,7 +714,7 @@ export function parseAnnualSettlementText(rawText, options = {}) {
 
   // Total B
   const sectionBText = foldPolish(sectionBLines.join('\n'));
-  const totalBMatch = sectionBText.match(/Suma\s+([\d\s,.]+)\s+B\b/i);
+  const totalBMatch = sectionBText.match(/Suma\s+([\d\s,.]+)\s*B\b/i);
   const totalB = totalBMatch ? round2(parsePolishNumber(totalBMatch[1])) : null;
   if (totalB === null) {
     warnings.push('Brak sumy sekcji B (woda i ścieki).');
@@ -534,7 +734,7 @@ export function parseAnnualSettlementText(rawText, options = {}) {
     totalB,
   };
 
-  // --- 4. Section C — Other Charges (may break across page 1 & 2) ---
+  // --- 4. Section C — Other Charges ---
   const summaryStartIdx = findLineIndex(lines, /Obciazenie\s+razem/i);
   const cStart = sectionCIdx !== -1 ? sectionCIdx : bEnd;
   const cEnd = summaryStartIdx !== -1 ? summaryStartIdx : lines.length;
@@ -559,7 +759,7 @@ export function parseAnnualSettlementText(rawText, options = {}) {
   // Allotment water: [usage, spacer('x'), rate, cost] or [usage, rate, cost]
   const allotWaterRow = getRowValuesAfterLabel(
     sectionCLines,
-    /^woda\s+na\s+ogrodkach(?:\s*\[m3\])?/i,
+    /^woda\s+na\s+ogrodkach(?:\s*\[m\s*3?\s*\])?/i,
     0,
     true
   );
@@ -587,7 +787,7 @@ export function parseAnnualSettlementText(rawText, options = {}) {
   if (!garageElectricity) warnings.push('Nie udało się odczytać wiersza Prąd w garażach w sekcji C.');
 
   const sectionCText = foldPolish(sectionCLines.join('\n'));
-  const totalCMatch = sectionCText.match(/Suma\s+([\d\s,.]+)\s+C\b/i);
+  const totalCMatch = sectionCText.match(/Suma\s+([\d\s,.]+)\s*C\b/i);
   const totalC = totalCMatch ? round2(parsePolishNumber(totalCMatch[1])) : null;
   if (totalC === null) {
     warnings.push('Brak sumy sekcji C (pozostałe opłaty).');
@@ -613,16 +813,19 @@ export function parseAnnualSettlementText(rawText, options = {}) {
     totalC,
   };
 
-  // --- 5. Financial Summary (D, E, F, Final Balance) ---
-  const summaryText = foldPolish(lines.slice(summaryStartIdx !== -1 ? summaryStartIdx : cEnd).join('\n'));
+  // --- 5. Financial Summary (D, E, F, Final Balance) + Optional Next-Year Estimate / Notes ---
+  const summaryLines = lines.slice(summaryStartIdx !== -1 ? summaryStartIdx : cEnd);
+  const nextYearIdx = findLineIndex(summaryLines, /Srednia\s+oplata\s+(\d{4})/i);
+  const coreSummaryLines = nextYearIdx !== -1 ? summaryLines.slice(0, nextYearIdx) : summaryLines;
+  const summaryText = foldPolish(coreSummaryLines.join('\n'));
 
-  const dMatch = summaryText.match(/Obciazenie\s+razem[^\n]*\n?\s*([-−–]?[\d\s,.]+)\s+D\b/i);
-  const eMatch = summaryText.match(/Wplaty\s+w\s+roku\s+(\d{4})[^\n]*\n?\s*([-−–]?[\d\s,.]+)\s+E\b/i);
+  const dMatch = summaryText.match(/Obciazenie\s+razem[^\d\n]*\s*([-−–]?[\d\s,.]+)\s*D\b/i);
+  const eMatch = summaryText.match(/Wplaty\s+w\s+roku\s+(\d{4})[^\d\n]*\s*([-−–]?[\d\s,.]+)\s*E\b/i);
   const fMatch = summaryText.match(
-    /Stan\s+wplat\s+po\s+rozliczeniu\s+roku\s+(\d{4})[\s\S]*?([-−–]?[\d\s,.]+)\s+F\b/i
+    /Stan\s+wplat\s+po\s+rozliczeniu\s+roku\s+(\d{4})[\s\S]*?([-−–]?[\d\s,.]+)\s*F\b/i
   );
   const finalMatch = summaryText.match(
-    /Podsumowanie\.?\s*Obecna\s+kwota[\s\S]*?([-−–]?[\d\s,.]+)\s+E\s*\+\s*F\s*[-−–]\s*D/i
+    /Podsumowanie\.?\s*Obecna\s+kwota[\s\S]*?([-−–]?[\d\s,.]+)\s*E\s*\+\s*F\s*[-−–]\s*D/i
   );
 
   const totalChargeD = dMatch ? round2(parsePolishNumber(dMatch[1])) : null;
@@ -631,6 +834,46 @@ export function parseAnnualSettlementText(rawText, options = {}) {
   const priorYear = fMatch ? Number.parseInt(fMatch[1], 10) : year ? year - 1 : null;
   const priorBalanceF = fMatch ? round2(parsePolishNumber(fMatch[2])) : null;
   const finalBalance = finalMatch ? round2(parsePolishNumber(finalMatch[1])) : null;
+
+  // Optional footer box: "Średnia opłata 2026" + "Uwagi"
+  let nextYearEstimate = null;
+  let notes = null;
+  if (nextYearIdx !== -1) {
+    const footerLines = summaryLines.slice(nextYearIdx);
+    const nyHeader = foldPolish(footerLines[0]);
+    const nyMatch = nyHeader.match(/Srednia\s+oplata\s+(\d{4})/i);
+    const estYear = nyMatch ? Number.parseInt(nyMatch[1], 10) : year ? year + 1 : null;
+    let avgMonthly = null;
+    const noteLines = [];
+
+    for (let i = 1; i < footerLines.length; i++) {
+      const fl = footerLines[i];
+      if (avgMonthly === null && isPureValueLine(fl)) {
+        const toks = tokenizeRowCells(fl, false);
+        if (toks.length === 1 && toks[0] !== null) {
+          avgMonthly = round2(toks[0]);
+          continue;
+        }
+      }
+      const leadingNumMatch = avgMonthly === null ? fl.match(/^([\d\s]+[,.]\d{2})\s+(.+)$/) : null;
+      if (leadingNumMatch) {
+        avgMonthly = round2(parsePolishNumber(leadingNumMatch[1]));
+        noteLines.push(leadingNumMatch[2].trim());
+        continue;
+      }
+      noteLines.push(fl);
+    }
+
+    if (avgMonthly !== null) {
+      nextYearEstimate = {
+        year: estYear,
+        averageMonthlyPayment: avgMonthly,
+      };
+    }
+    if (noteLines.length > 0) {
+      notes = noteLines.join(' ').replace(/\s+/g, ' ').trim();
+    }
+  }
 
   if (totalChargeD === null) warnings.push('Brak kwoty D (Obciążenie razem A + B + C).');
   if (paymentsE === null) warnings.push('Brak kwoty E (Wpłaty w roku).');
@@ -676,6 +919,7 @@ export function parseAnnualSettlementText(rawText, options = {}) {
     priorBalanceF,
     finalBalance,
     balanceStatus,
+    nextYearAveragePayment: nextYearEstimate ? nextYearEstimate.averageMonthlyPayment : null,
   };
 
   const valid = Boolean(
@@ -716,6 +960,8 @@ export function parseAnnualSettlementText(rawText, options = {}) {
       waterAndSewage,
       otherCharges,
       summary,
+      nextYearEstimate,
+      notes,
       warnings,
     },
     summary,
@@ -731,11 +977,33 @@ export async function parseAnnualSettlementPdf(pdfBuffer, options = {}) {
     throw new Error('Przesłany plik nie jest prawidłowym dokumentem PDF (brak nagłówka %PDF-).');
   }
 
-  const parsed = await pdfParse(pdfBuffer);
-  const result = parseAnnualSettlementText(parsed.text || '', options);
+  // Primary pass: coordinate-aware layout reconstruction (handles Excel out-of-order streams & merged cells)
+  const layoutParsed = await pdfParse(pdfBuffer, { pagerender: renderPageByLayout });
+  const layoutResult = parseAnnualSettlementText(layoutParsed.text || '', options);
+  if (layoutResult.valid && layoutResult.warnings.length === 0) {
+    return {
+      ...layoutResult,
+      pageCount: layoutParsed.numpages || null,
+    };
+  }
+
+  // Secondary fallback: default pdf-parse text order (in case an unusual PDF lacks standard transforms)
+  const defaultParsed = await pdfParse(pdfBuffer);
+  const defaultResult = parseAnnualSettlementText(defaultParsed.text || '', options);
+  if (
+    (defaultResult.valid && !layoutResult.valid) ||
+    (defaultResult.valid === layoutResult.valid &&
+      defaultResult.warnings.length < layoutResult.warnings.length)
+  ) {
+    return {
+      ...defaultResult,
+      pageCount: defaultParsed.numpages || null,
+    };
+  }
+
   return {
-    ...result,
-    pageCount: parsed.numpages || null,
+    ...layoutResult,
+    pageCount: layoutParsed.numpages || null,
   };
 }
 
@@ -803,7 +1071,6 @@ export function saveEncryptedAnnualSettlement(store, { parsed, pdfBuffer, upload
 
   if (existingIdx !== -1 && overwrite) {
     store.annualSettlements[existingIdx] = record;
-    // Clean up replaced encrypted file on disk
     if (oldPdfFilename) {
       const oldPath = path.join(ANNUAL_SETTLEMENTS_DIR, path.basename(oldPdfFilename));
       try {
@@ -840,6 +1107,8 @@ export function decryptAnnualSettlementRecord(record) {
     waterAndSewage: data.waterAndSewage || null,
     otherCharges: data.otherCharges || null,
     summary: data.summary || null,
+    nextYearEstimate: data.nextYearEstimate || null,
+    notes: data.notes || null,
     warnings: Array.isArray(data.warnings) ? data.warnings : [],
     data,
   };
