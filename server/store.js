@@ -9,6 +9,7 @@ export const DATA_DIR = process.env.DATA_DIR
   : path.join(__dirname, 'data');
 export const STORE_PATH = path.join(DATA_DIR, 'store.json');
 export const SECRET_PATH = path.join(DATA_DIR, '.secret');
+export const UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
 
 export const STANDARD_AREAS = [64.7, 78.5];
 export const DEFAULT_ADMIN_EMAIL = 'admin@sm-lasowice.pl';
@@ -261,6 +262,12 @@ export function verifyPassword(password, storedHash) {
   return crypto.timingSafeEqual(derived, expected);
 }
 
+export function ensureUploadsDir() {
+  if (!fs.existsSync(UPLOADS_DIR)) {
+    fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+  }
+}
+
 export function ensureDataDir() {
   fs.mkdirSync(DATA_DIR, { recursive: true });
 }
@@ -463,6 +470,9 @@ function createInitialStore() {
       },
     ],
     waterAdvances: {},
+    announcements: [],
+    directMessages: [],
+    residentNotifications: [],
   };
 }
 
@@ -523,6 +533,22 @@ function migrateStore(store) {
   }
   if (!Array.isArray(store.waterImports)) {
     store.waterImports = [];
+    dirty = true;
+  }
+  if (!Array.isArray(store.announcements)) {
+    store.announcements = [];
+    dirty = true;
+  }
+  if (!Array.isArray(store.directMessages)) {
+    store.directMessages = [];
+    dirty = true;
+  }
+  if (!Array.isArray(store.messageKeys)) {
+    store.messageKeys = [];
+    dirty = true;
+  }
+  if (!Array.isArray(store.residentNotifications)) {
+    store.residentNotifications = [];
     dirty = true;
   }
   if (!Array.isArray(store.waterRates) || store.waterRates.length === 0) {

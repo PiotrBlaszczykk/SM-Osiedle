@@ -1,3 +1,4 @@
+import './env.js';
 import express from 'express';
 import { requireAuth, requireRole } from './auth.js';
 import {
@@ -11,7 +12,9 @@ import { computeAnnualWindow, parseSimulatedDate } from './annualReadings.js';
 import authRoutes from './routes/auth.js';
 import usersRoutes from './routes/users.js';
 import invitationsRoutes from './routes/invitations.js';
-import ticketsRoutes from './routes/tickets.js';
+import ticketsRoutes, { residentTicketsRouter } from './routes/tickets.js';
+import { adminAnnouncementsRouter, publicAnnouncementsRouter } from './routes/announcements.js';
+import { adminMessagesRouter, residentMessagesRouter } from './routes/messages.js';
 import ratesRoutes from './routes/rates.js';
 import settlementsRoutes from './routes/settlements.js';
 import apartmentsRoutes from './routes/apartments.js';
@@ -84,6 +87,9 @@ if (process.env.NODE_ENV !== 'production') {
   });
 }
 
+// Public/authenticated announcements board (strict redaction for locked items)
+app.use('/api/announcements', publicAnnouncementsRouter);
+
 // Auth endpoints
 app.use('/api/auth', authRoutes);
 
@@ -93,6 +99,8 @@ app.use('/api/annual-readings', annualWindowRouter);
 // Protect ALL /api/admin/* endpoints
 app.use('/api/resident/annual-readings', residentAnnualRouter);
 app.use('/api/resident/water', residentWaterRouter);
+app.use('/api/resident/tickets', residentTicketsRouter);
+app.use('/api/resident', residentMessagesRouter);
 app.use('/api/resident', residentRoutes);
 
 // Protect ALL /api/admin/* endpoints (exclusively for manager roles)
@@ -105,6 +113,8 @@ app.use('/api/admin/settlements', settlementsRoutes);
 app.use('/api/admin/apartments', apartmentsRoutes);
 app.use('/api/admin/annual-readings', adminAnnualRouter);
 app.use('/api/admin/water', adminWaterRouter);
+app.use('/api/admin/announcements', adminAnnouncementsRouter);
+app.use('/api/admin/messages', adminMessagesRouter);
 
 // 404 for unknown API routes
 app.use('/api', (_req, res) => {

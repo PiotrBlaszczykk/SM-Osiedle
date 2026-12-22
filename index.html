@@ -191,10 +191,17 @@
 
       <!-- OGŁOSZENIA -->
       <section class="section news" id="ogloszenia" data-section="Garaże">
-        <div class="panel panel--right" data-reveal>
-          <p class="eyebrow">04 · Ogłoszenia</p>
-          <h2 class="h2"><span class="silver">Co słychać</span><br />na osiedlu.</h2>
-          <ul class="news__list" data-news></ul>
+        <div class="panel panel--wide news__board" data-reveal>
+          <div class="news__head">
+            <div>
+              <p class="eyebrow">04 · Tablica ogłoszeń</p>
+              <h2 class="h2"><span class="silver">Ogłoszenia</span> i uchwały.</h2>
+              <p class="news__lead">Bieżące komunikaty dla wszystkich oraz uchwały i dokumenty dostępne po zalogowaniu.</p>
+            </div>
+            <div class="news__head-actions" data-news-auth-state></div>
+          </div>
+          <div class="news__filters" role="tablist" aria-label="Filtruj ogłoszenia" data-news-filters></div>
+          <ul class="news__grid" data-news></ul>
         </div>
       </section>
 

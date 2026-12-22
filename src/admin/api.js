@@ -265,6 +265,38 @@ export const api = {
     request(`/api/admin/water/rates/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     }),
+  // Announcements board (public & members-only)
+  getAnnouncements: () => request('/api/admin/announcements'),
+  createAnnouncement: (formData) =>
+    request('/api/admin/announcements', { method: 'POST', body: formData }),
+  updateAnnouncement: (id, formData) =>
+    request(`/api/admin/announcements/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: formData,
+    }),
+  deleteAnnouncement: (id) =>
+    request(`/api/admin/announcements/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
+  // Private 1:1 messages with residents (E2EE RSA-OAEP + AES-256-GCM)
+  getMessageKeys: () => request('/api/admin/messages/keys'),
+  uploadMessagePublicKey: (payload) =>
+    request('/api/admin/messages/keys', { method: 'PUT', body: payload }),
+  getMessageThreads: () => request('/api/admin/messages/threads'),
+  getMessageThread: (residentUserId) =>
+    request(`/api/admin/messages/threads/${encodeURIComponent(residentUserId)}`),
+  inviteResidentKey: (residentUserId, payload = {}) =>
+    request(`/api/admin/messages/threads/${encodeURIComponent(residentUserId)}/invite-key`, {
+      method: 'POST',
+      body: payload,
+    }),
+  sendDirectMessage: (residentUserId, payload) =>
+    request(`/api/admin/messages/threads/${encodeURIComponent(residentUserId)}`, {
+      method: 'POST',
+      body: payload,
+    }),
+
   getWaterSettlement: (year = null) => {
     const qs = year ? `?year=${encodeURIComponent(year)}` : '';
     return request(`/api/admin/water/settlement${qs}`);

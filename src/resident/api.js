@@ -113,8 +113,75 @@ export const residentApi = {
       skipAuthRedirect: true,
     }),
 
+  // Announcements board (unlocked when logged in)
+  getAnnouncements: () => request('/api/announcements'),
+
+  // Resident tickets (real submissions)
+  getTickets: () => request('/api/resident/tickets'),
+  createTicket: (payload) =>
+    request('/api/resident/tickets', {
+      method: 'POST',
+      body: payload,
+    }),
+
+  // Private 1:1 messages & notifications (E2EE RSA-OAEP + AES-256-GCM)
+  getMessageKeys: () => request('/api/resident/messages/keys'),
+  uploadMessagePublicKey: (payload) =>
+    request('/api/resident/messages/keys', { method: 'PUT', body: payload }),
+  getMessages: () => request('/api/resident/messages'),
+  sendMessage: (payload) =>
+    request('/api/resident/messages', {
+      method: 'POST',
+      body: payload,
+    }),
+  markMessagesRead: () =>
+    request('/api/resident/messages/read', {
+      method: 'POST',
+      body: {},
+    }),
+  getNotifications: () => request('/api/resident/notifications'),
+  markNotificationRead: (id) =>
+    request('/api/resident/notifications/read', {
+      method: 'POST',
+      body: { id },
+    }),
+  markAllNotificationsRead: () =>
+    request('/api/resident/notifications/read', {
+      method: 'POST',
+      body: { all: true },
+    }),
+
   // Dev Outbox (when dev_outbox mode)
   getDevOutbox: () => request('/api/dev/outbox', { skipAuthRedirect: true }),
   clearDevOutbox: () =>
     request('/api/dev/outbox', { method: 'DELETE', skipAuthRedirect: true }),
 };
+
+
+export function connectResidentNotificationStream({ onConnected, onNotification, onError }) {
+  const es = new EventSource('/api/resident/notifications/stream');
+
+  es.addEventListener('connected', (event) => {
+    try {
+      onConnected?.(JSON.parse(event.data));
+    } catch {
+      onConnected?.({});
+    }
+  });
+
+  es.addEventListener('notification', (event) => {
+    try {
+      onNotification?.(JSON.parse(event.data));
+    } catch {
+      // ignore malformed event
+    }
+  });
+
+  es.onerror = () => {
+    onError?.();
+  };
+
+  return () => {
+    es.close();
+  };
+}

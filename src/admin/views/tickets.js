@@ -49,7 +49,7 @@ export function renderTickets(container, ctx) {
     </div>
 
     <div class="alert alert--info" style="margin-bottom:18px;">
-      <span>Moduł wysyłania zgłoszeń po stronie mieszkańca powstanie w kolejnym etapie. Przycisk <strong>„Symuluj nowe zgłoszenie mieszkańca”</strong> pozwala już teraz przetestować powiadomienia na żywo (dzwonek + wyskakujący alert).</span>
+      <span>Tutaj trafiają prawdziwe zgłoszenia wysłane przez zalogowanych mieszkańców z Panelu Mieszkańca. Przycisk <strong>„Symuluj nowe zgłoszenie mieszkańca”</strong> służy dodatkowo do szybkiego testu alertów na żywo.</span>
     </div>
 
     <div class="filter-tabs" role="tablist" aria-label="Filtruj zgłoszenia według statusu">
@@ -84,7 +84,7 @@ export function renderTickets(container, ctx) {
                       <span class="badge ${st.badgeClass}">${st.label}</span>
                       <span class="badge ${pr.cls}">Priorytet: ${pr.label}</span>
                       ${t.category ? `<span class="badge">${escapeHtml(t.category)}</span>` : ''}
-                      ${t.isDemo ? `<span class="badge badge--demo">Przykładowe</span>` : ''}
+                      ${t.isDemo ? `<span class="badge badge--demo">Przykładowe</span>` : t.createdByUserId ? `<span class="badge badge--positive">Od mieszkańca${t.apartmentNumber ? ` · ${escapeHtml(t.apartmentNumber)}` : ''}</span>` : ''}
                     </div>
                     <h2 class="ticket-card__title">${escapeHtml(t.title)}</h2>
                     <p class="ticket-card__loc">${escapeHtml(t.location || 'Osiedle Lasowice Wielkie')}</p>
@@ -115,9 +115,16 @@ export function renderTickets(container, ctx) {
                       >${escapeHtml(t.managerNote || '')}</textarea>
                     </div>
 
-                    <div class="action-row">
+                    <div class="action-row" style="flex-wrap:wrap;gap:8px;">
                       <span style="font-size:0.74rem;color:var(--text-dim);">Zmiana: <span class="num">${formatDateTime(t.updatedAt)}</span></span>
-                      <button type="submit" class="btn btn--ghost btn--sm">Zapisz zmiany</button>
+                      <div class="action-group">
+                        ${
+                          t.createdByUserId
+                            ? `<button type="button" class="btn btn--ghost btn--sm" data-ticket-dm-user="${escapeHtml(t.createdByUserId)}" data-ticket-dm-id="${escapeHtml(t.id)}" data-ticket-dm-title="${escapeHtml(t.title)}">Napisz prywatnie</button>`
+                            : ''
+                        }
+                        <button type="submit" class="btn btn--silver btn--sm">Zapisz zmiany</button>
+                      </div>
                     </div>
                   </form>
                 </article>`;
@@ -131,6 +138,16 @@ export function renderTickets(container, ctx) {
     btn.addEventListener('click', () => {
       state.ticketFilter = btn.dataset.ticketFilter;
       ctx.renderView();
+    });
+  });
+
+  container.querySelectorAll('[data-ticket-dm-user]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.selectedThreadUserId = btn.dataset.ticketDmUser;
+      state.activeThreadUserId = null;
+      state.dmDraftSubject = `Re: ${btn.dataset.ticketDmTitle || 'Zgłoszenie'}`;
+      state.dmDraftTicketId = btn.dataset.ticketDmId || null;
+      ctx.navigate('wiadomosci');
     });
   });
 

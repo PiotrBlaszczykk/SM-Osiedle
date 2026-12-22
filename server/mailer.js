@@ -165,6 +165,7 @@ async function sendViaMailerooApi({ fromRaw, to, subject, text, html, type }) {
       'X-Api-Key': apiKey,
     },
     body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(15000),
   });
 
   let data = null;

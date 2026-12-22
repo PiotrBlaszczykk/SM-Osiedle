@@ -6,7 +6,10 @@ import { computeRemainingMs, formatCountdown } from '../admin/annualHelpers.js';
 import { escapeHtml } from '../admin/calc.js';
 import { createDevOutboxController } from '../admin/devOutbox.js';
 import { renderAnnualBannerHtml } from './annualReadingsSection.js';
-import { residentApi, setUnauthorizedHandler } from './api.js';
+import { formatDateTime } from '../admin/calc.js';
+import { connectResidentNotificationStream, residentApi, setUnauthorizedHandler } from './api.js';
+import { renderResidentAnnouncements, renderResidentMessages, renderResidentTickets } from './views/extras.js';
+import { ensureE2eeKeyState } from '../shared/e2ee.js';
 import { createDevDateController } from './devDateWidget.js';
 import { renderResidentAuth } from './views/auth.js';
 import { renderResidentPanel } from './views/panel.js';
@@ -31,7 +34,57 @@ const state = {
   annualFetchedAtMs: Date.now(),
   annualDrafts: {},
   waterData: null,
+  activeTab: readInitialTab(),
+  announcements: [],
+  announcementsFilter: 'all',
+  tickets: [],
+  messages: [],
+  unreadMessages: 0,
+  notifications: [],
+  unreadNotifications: 0,
+  notifOpen: false,
+  e2eeState: null,
+  e2eeInitializing: false,
+  managerMessageKeys: [],
+  dmDecryptedCache: {},
+  dmSafetyPairIds: {},
 };
+
+const VALID_RES_TABS = new Set(['pulpit', 'ogloszenia', 'zgloszenia', 'wiadomosci']);
+let disconnectResSse = null;
+const seenResNotifIds = new Set();
+
+function readInitialTab() {
+  const hash = window.location.hash.replace(/^#/, '').trim();
+  const valid = new Set(['pulpit', 'ogloszenia', 'zgloszenia', 'wiadomosci']);
+  return valid.has(hash) ? hash : 'pulpit';
+}
+
+function closeResSse() {
+  if (typeof disconnectResSse === 'function') {
+    disconnectResSse();
+    disconnectResSse = null;
+  }
+}
+
+function navigateRes(tab) {
+  if (!VALID_RES_TABS.has(tab)) return;
+  state.activeTab = tab;
+  state.notifOpen = false;
+  if (window.location.hash !== `#${tab}`) {
+    history.replaceState(null, '', `#${tab}`);
+  }
+  if (tab === 'wiadomosci' && state.unreadMessages > 0) {
+    residentApi.markMessagesRead().then((r) => {
+      state.unreadMessages = 0;
+      state.unreadNotifications = r.unreadCount ?? state.unreadNotifications;
+      state.messages = state.messages.map((m) => ({ ...m, readByResident: true }));
+      state.notifications = state.notifications.map((n) => (n.type === 'dm_new' ? { ...n, read: true } : n));
+      renderShell();
+    }).catch(() => {});
+  }
+  renderShell();
+}
 
 let countdownTimerId = null;
 
@@ -57,6 +110,49 @@ function startCountdownTicker() {
 
   updateTick();
   countdownTimerId = setInterval(updateTick, 1000);
+}
+
+function handleResLiveNotification(payload) {
+  const { notification, unreadCount, message, ticket } = payload || {};
+  if (!notification || seenResNotifIds.has(notification.id)) return;
+  seenResNotifIds.add(notification.id);
+
+  state.notifications = [notification, ...state.notifications.filter((n) => n.id !== notification.id)];
+  state.unreadNotifications = typeof unreadCount === 'number'
+    ? unreadCount
+    : state.notifications.filter((n) => !n.read).length;
+
+  if (message && !state.messages.some((m) => m.id === message.id)) {
+    state.messages = [...state.messages, message];
+    if (state.activeTab !== 'wiadomosci') {
+      state.unreadMessages += 1;
+    }
+  }
+  if (ticket) {
+    const idx = state.tickets.findIndex((t) => t.id === ticket.id);
+    if (idx !== -1) state.tickets[idx] = ticket;
+    else state.tickets = [ticket, ...state.tickets];
+  }
+
+  renderShell();
+  showToast({
+    title: notification.title || 'Nowe powiadomienie',
+    message: notification.message || '',
+    variant: notification.type === 'dm_new' ? 'positive' : 'info',
+  });
+}
+
+function startResSse() {
+  closeResSse();
+  disconnectResSse = connectResidentNotificationStream({
+    onConnected: (payload) => {
+      if (typeof payload?.unreadCount === 'number') {
+        state.unreadNotifications = payload.unreadCount;
+      }
+    },
+    onNotification: handleResLiveNotification,
+    onError: () => {},
+  });
 }
 
 function showToast({ title, message = '', variant = 'info', duration = 5200 }) {
@@ -253,11 +349,85 @@ function renderShell() {
           >
             A<sup>+</sup>
           </button>
+
+          <div class="notif-anchor">
+            <button
+              type="button"
+              class="icon-btn"
+              id="res-notif-bell-btn"
+              aria-expanded="${state.notifOpen}"
+              aria-label="Powiadomienia (nieprzeczytane: ${state.unreadNotifications})"
+              title="Powiadomienia prywatne"
+            >
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                <path d="M10 3.2a4.8 4.8 0 0 1 4.8 4.8v2.6l1.4 2.2H3.8l1.4-2.2V8A4.8 4.8 0 0 1 10 3.2Z" />
+                <path d="M8.1 15.4a2 2 0 0 0 3.8 0" />
+              </svg>
+              ${state.unreadNotifications > 0 ? `<span class="bell-badge num">${state.unreadNotifications}</span>` : ''}
+            </button>
+
+            <div class="notif-popover" id="res-notif-popover" ${state.notifOpen ? '' : 'hidden'}>
+              <div class="notif-popover__head">
+                <strong>Twoje powiadomienia (${state.unreadNotifications})</strong>
+                ${
+                  state.unreadNotifications > 0
+                    ? `<button type="button" class="btn btn--ghost btn--xs" id="res-notif-read-all-btn">Oznacz wszystkie</button>`
+                    : ''
+                }
+              </div>
+              ${
+                state.notifications.length === 0
+                  ? `<div class="notif-empty">Brak prywatnych powiadomień.</div>`
+                  : `<ul class="notif-popover__list">
+                      ${state.notifications
+                        .slice(0, 12)
+                        .map(
+                          (n) => `
+                        <li class="notif-item ${n.read ? '' : 'is-unread'}">
+                          <span class="notif-dot" aria-hidden="true"></span>
+                          <div class="notif-item__body">
+                            <p class="notif-item__title">${escapeHtml(n.title)}</p>
+                            <p class="notif-item__msg">${escapeHtml(n.message)}</p>
+                            <div class="notif-item__meta">
+                              <span class="num">${formatDateTime(n.createdAt)}</span>
+                              <div class="action-group">
+                                ${
+                                  n.type === 'dm_new'
+                                    ? `<button type="button" class="btn btn--ghost btn--xs" data-res-notif-open="wiadomosci" data-res-notif-id="${escapeHtml(n.id)}">Otwórz wiadomość</button>`
+                                    : `<button type="button" class="btn btn--ghost btn--xs" data-res-notif-open="zgloszenia" data-res-notif-id="${escapeHtml(n.id)}">Zobacz</button>`
+                                }
+                              </div>
+                            </div>
+                          </div>
+                        </li>`
+                        )
+                        .join('')}
+                    </ul>`
+              }
+            </div>
+          </div>
+
           <a href="/" class="btn btn--ghost btn--sm">Strona osiedla</a>
           <span class="badge badge--positive">${escapeHtml(user.fullName)}</span>
           <button type="button" class="btn btn--ghost btn--sm" id="res-logout-btn">Wyloguj</button>
         </div>
       </header>
+
+      <nav class="res-tabs" aria-label="Sekcje Panelu Mieszkańca">
+        <button type="button" class="res-tab ${state.activeTab === 'pulpit' ? 'is-active' : ''}" data-res-tab="pulpit">Pulpit i opłaty</button>
+        <button type="button" class="res-tab ${state.activeTab === 'ogloszenia' ? 'is-active' : ''}" data-res-tab="ogloszenia">
+          Ogłoszenia i uchwały
+          ${state.announcements.filter((a) => a.visibility === 'members_only').length > 0 ? `<span class="sidenav__pill" style="margin-left:4px;">${state.announcements.filter((a) => a.visibility === 'members_only').length}</span>` : ''}
+        </button>
+        <button type="button" class="res-tab ${state.activeTab === 'zgloszenia' ? 'is-active' : ''}" data-res-tab="zgloszenia">
+          Zgłoszenia
+          ${state.tickets.length > 0 ? `<span class="sidenav__pill" style="margin-left:4px;">${state.tickets.length}</span>` : ''}
+        </button>
+        <button type="button" class="res-tab ${state.activeTab === 'wiadomosci' ? 'is-active' : ''}" data-res-tab="wiadomosci">
+          Wiadomości
+          ${state.unreadMessages > 0 ? `<span class="sidenav__pill" style="margin-left:4px;">${state.unreadMessages}</span>` : ''}
+        </button>
+      </nav>
 
       <main id="resident-main" class="resident-main"></main>
     </div>
@@ -281,7 +451,41 @@ function renderShell() {
     renderShell();
   });
 
+  appEl.querySelectorAll('[data-res-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => navigateRes(btn.dataset.resTab));
+  });
+
+  appEl.querySelector('#res-notif-bell-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    state.notifOpen = !state.notifOpen;
+    renderShell();
+  });
+
+  appEl.querySelector('#res-notif-read-all-btn')?.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    await residentApi.markAllNotificationsRead().catch(() => {});
+    state.notifications = state.notifications.map((n) => ({ ...n, read: true }));
+    state.unreadNotifications = 0;
+    renderShell();
+  });
+
+  appEl.querySelectorAll('[data-res-notif-open]').forEach((btn) => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const nid = btn.dataset.resNotifId;
+      const tab = btn.dataset.resNotifOpen;
+      if (nid) {
+        await residentApi.markNotificationRead(nid).catch(() => {});
+        state.notifications = state.notifications.map((n) => (n.id === nid ? { ...n, read: true } : n));
+        state.unreadNotifications = state.notifications.filter((n) => !n.read).length;
+      }
+      navigateRes(tab);
+    });
+  });
+
   appEl.querySelector('#res-logout-btn')?.addEventListener('click', async () => {
+    closeResSse();
+    seenResNotifIds.clear();
     stopCountdownTicker();
     await residentApi.logout().catch(() => {});
     state.user = null;
@@ -290,6 +494,18 @@ function renderShell() {
     state.annualData = null;
     state.annualDrafts = {};
     state.waterData = null;
+    state.announcements = [];
+    state.tickets = [];
+    state.messages = [];
+    state.notifications = [];
+    state.unreadMessages = 0;
+    state.unreadNotifications = 0;
+    state.notifOpen = false;
+    state.e2eeState = null;
+    state.e2eeInitializing = false;
+    state.managerMessageKeys = [];
+    state.dmDecryptedCache = {};
+    state.dmSafetyPairIds = {};
     if (annualModalRoot) annualModalRoot.innerHTML = '';
     devDateWidget.close();
     syncDevDateWidgetVisibility();
@@ -297,7 +513,65 @@ function renderShell() {
   });
 
   const mainEl = appEl.querySelector('#resident-main');
-  renderResidentPanel(mainEl, {
+  if (state.activeTab === 'ogloszenia') {
+    renderResidentAnnouncements(mainEl, {
+      announcements: state.announcements,
+      filter: state.announcementsFilter,
+      onFilterChange: (f) => {
+        state.announcementsFilter = f;
+        renderShell();
+      },
+    });
+  } else if (state.activeTab === 'zgloszenia') {
+    renderResidentTickets(mainEl, {
+      user: state.user,
+      apartments: state.residentData?.apartments || (apt ? [apt] : []),
+      tickets: state.tickets,
+      onTicketCreated: async () => {
+        const res = await residentApi.getTickets().catch(() => null);
+        if (res) state.tickets = res.tickets || [];
+        renderShell();
+      },
+      onOpenMessages: () => navigateRes('wiadomosci'),
+      showToast,
+    });
+  } else if (state.activeTab === 'wiadomosci') {
+    renderResidentMessages(mainEl, {
+      user: state.user,
+      messages: state.messages,
+      e2eeState: state.e2eeState,
+      managerKeys: state.managerMessageKeys,
+      decryptedCache: state.dmDecryptedCache,
+      safetyPairIds: state.dmSafetyPairIds,
+      onE2eeStateChange: (update) => {
+        if (update.initRequested) {
+          state.e2eeInitializing = true;
+          return;
+        }
+        if (update.resetCache) {
+          state.dmDecryptedCache = {};
+          state.dmSafetyPairIds = {};
+        }
+        if (update.e2eeState !== undefined) state.e2eeState = update.e2eeState;
+        if (update.managerKeys !== undefined) state.managerMessageKeys = update.managerKeys;
+        state.e2eeInitializing = false;
+        renderShell();
+      },
+      onRequestRender: () => {
+        if (state.activeTab === 'wiadomosci') renderShell();
+      },
+      onMessageSent: async () => {
+        const res = await residentApi.getMessages().catch(() => null);
+        if (res) {
+          state.messages = res.messages || [];
+          state.unreadMessages = res.unreadCount || 0;
+          if (Array.isArray(res.managerKeys)) state.managerMessageKeys = res.managerKeys;
+        }
+        renderShell();
+      },
+      showToast,
+    });
+  } else renderResidentPanel(mainEl, {
     data: state.residentData,
     selectedApartmentId: apt?.id || null,
     selectedFeeYear: state.selectedFeeYear,
@@ -335,15 +609,46 @@ async function initSession() {
     return;
   }
   try {
-    const [residentData, annualData, waterData] = await Promise.all([
+    const [residentData, annualData, waterData, annRes, tktRes, msgRes, ntfRes] = await Promise.all([
       residentApi.getResidentMe(),
       residentApi.getAnnualReadings().catch(() => null),
       residentApi.getWater().catch(() => null),
+      residentApi.getAnnouncements().catch(() => null),
+      residentApi.getTickets().catch(() => null),
+      residentApi.getMessages().catch(() => null),
+      residentApi.getNotifications().catch(() => null),
     ]);
     state.residentData = residentData;
     state.user = state.residentData.user;
     state.annualData = annualData;
     state.waterData = waterData;
+    state.announcements = annRes?.announcements || [];
+    state.tickets = tktRes?.tickets || [];
+    state.messages = msgRes?.messages || [];
+    state.unreadMessages = msgRes?.unreadCount || 0;
+    state.managerMessageKeys = msgRes?.managerKeys || [];
+    state.notifications = ntfRes?.notifications || [];
+    state.unreadNotifications = ntfRes?.unreadCount || 0;
+    seenResNotifIds.clear();
+    for (const n of state.notifications) seenResNotifIds.add(n.id);
+    // Silently initialize RSA E2EE keypair if this account has no key on server yet
+    if (!state.e2eeInitializing) {
+      state.e2eeInitializing = true;
+      ensureE2eeKeyState({
+        userId: state.user.id,
+        serverKey: msgRes?.ownKey || null,
+        uploadPublicKey: (payload) => residentApi.uploadMessagePublicKey(payload),
+      })
+        .then((nextState) => {
+          state.e2eeState = nextState;
+          if (state.activeTab === 'wiadomosci') renderShell();
+        })
+        .catch(() => {})
+        .finally(() => {
+          state.e2eeInitializing = false;
+        });
+    }
+    startResSse();
     state.annualFetchedAtMs = Date.now();
     if (!state.selectedFeeYear && state.residentData.activeRecurringFees) {
       state.selectedFeeYear = state.residentData.activeRecurringFees.year;
@@ -381,3 +686,21 @@ async function bootstrap() {
 }
 
 bootstrap();
+
+
+document.addEventListener('click', (e) => {
+  if (!state.notifOpen) return;
+  const anchor = document.querySelector('.notif-anchor');
+  if (anchor && !anchor.contains(e.target)) {
+    state.notifOpen = false;
+    renderShell();
+  }
+});
+
+window.addEventListener('hashchange', () => {
+  const next = readInitialTab();
+  if (next !== state.activeTab && state.user?.role === 'mieszkaniec') {
+    state.activeTab = next;
+    renderShell();
+  }
+});

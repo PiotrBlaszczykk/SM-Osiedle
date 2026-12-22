@@ -12,12 +12,15 @@ import { renderTickets } from './views/tickets.js';
 import { renderUsers } from './views/users.js';
 import { renderApartments } from './views/apartments.js';
 import { renderWater } from './views/water.js';
+import { renderAnnouncements } from './views/announcements.js';
+import { renderMessages } from './views/messages.js';
+import { ensureE2eeKeyState } from '../shared/e2ee.js';
 
 const appEl = document.getElementById('app');
 const toastRoot = document.getElementById('toast-root');
 const devOutboxRoot = document.getElementById('dev-outbox-root');
 
-const VALID_TABS = new Set(['pulpit', 'mieszkania', 'woda', 'rozliczenia', 'zgloszenia', 'konta']);
+const VALID_TABS = new Set(['pulpit', 'mieszkania', 'woda', 'rozliczenia', 'ogloszenia', 'zgloszenia', 'wiadomosci', 'konta']);
 
 let largeText = localStorage.getItem('sm-large-text') === '1';
 if (largeText) document.documentElement.classList.add('large-text');
@@ -69,6 +72,26 @@ const state = {
   waterImportBanner: null,
   waterUploading: false,
   waterEditingRateId: null,
+  announcements: [],
+  announcementsCounts: { total: 0, public: 0, membersOnly: 0, pinned: 0 },
+  announcementsFilter: 'all',
+  announcementFormOpen: false,
+  editingAnnouncement: null,
+  messageThreads: [],
+  totalUnreadMessages: 0,
+  messageSearch: '',
+  selectedThreadUserId: null,
+  activeThreadUserId: null,
+  activeThreadMessages: [],
+  activeThreadResidentKey: null,
+  activeThreadLoading: false,
+  dmDraftSubject: '',
+  dmDraftTicketId: null,
+  e2eeState: null,
+  e2eeInitializing: false,
+  managerMessageKeys: [],
+  dmDecryptedCache: {},
+  dmSafetyPairIds: {},
 };
 
 let disconnectSse = null;
@@ -250,6 +273,48 @@ async function refreshData(scope = { all: true }) {
         .catch(() => {})
     );
   }
+  if (scope.all || scope.announcements) {
+    tasks.push(
+      api
+        .getAnnouncements()
+        .then((d) => {
+          state.announcements = d.announcements || [];
+          state.announcementsCounts = d.counts || { total: state.announcements.length, public: 0, membersOnly: 0, pinned: 0 };
+        })
+        .catch(() => {})
+    );
+  }
+  if (scope.all || scope.messageThreads) {
+    tasks.push(
+      api
+        .getMessageThreads()
+        .then((d) => {
+          state.messageThreads = d.threads || [];
+          state.totalUnreadMessages = d.totalUnread || 0;
+          if (Array.isArray(d.managerKeys)) state.managerMessageKeys = d.managerKeys;
+        })
+        .catch(() => {})
+    );
+    if (!state.e2eeState && !state.e2eeInitializing && state.user) {
+      state.e2eeInitializing = true;
+      tasks.push(
+        api
+          .getMessageKeys()
+          .then(async (keyInfo) => {
+            state.managerMessageKeys = keyInfo.managerKeys || state.managerMessageKeys || [];
+            state.e2eeState = await ensureE2eeKeyState({
+              userId: state.user.id,
+              serverKey: keyInfo.ownKey || null,
+              uploadPublicKey: (payload) => api.uploadMessagePublicKey(payload),
+            });
+          })
+          .catch(() => {})
+          .finally(() => {
+            state.e2eeInitializing = false;
+          })
+      );
+    }
+  }
   if (scope.all || scope.apartments) {
     tasks.push(
       api.getApartments().then((d) => {
@@ -298,28 +363,47 @@ function handleIncomingLiveNotification(payload) {
   }
 
   const isAnnualReading = notification.type === 'annual_reading' || Boolean(submission);
+  const isDm = notification.type === 'dm_new';
   if (isAnnualReading) {
     refreshData({ annualReadings: true }).catch(() => {});
+  }
+  if (isDm) {
+    refreshData({ messageThreads: true }).catch(() => {});
+    if (notification.residentUserId && state.activeThreadUserId === notification.residentUserId && payload.directMessage) {
+      if (!state.activeThreadMessages.some((m) => m.id === payload.directMessage.id)) {
+        state.activeThreadMessages = [...state.activeThreadMessages, payload.directMessage];
+      }
+    }
   }
 
   renderShell();
   showToast({
-    title: notification.title || (isAnnualReading ? 'Nowy odczyt liczników' : 'Nowe powiadomienie'),
+    title: notification.title || (isAnnualReading ? 'Nowy odczyt liczników' : isDm ? 'Nowa wiadomość prywatna' : 'Nowe powiadomienie'),
     message: notification.message || '',
-    variant: isAnnualReading ? 'positive' : 'info',
+    variant: isAnnualReading || isDm ? 'positive' : 'info',
     actionLabel: isAnnualReading
       ? 'Zobacz odczyty'
-      : notification.ticketId
-        ? 'Zobacz zgłoszenie'
-        : '',
+      : isDm
+        ? 'Otwórz rozmowę'
+        : notification.ticketId
+          ? 'Zobacz zgłoszenie'
+          : '',
     onAction: isAnnualReading
       ? () => {
           state.settlementsSubTab = 'readings';
           navigate('rozliczenia');
         }
-      : notification.ticketId
-        ? () => navigate('zgloszenia')
-        : null,
+      : isDm
+        ? () => {
+            if (notification.residentUserId) {
+              state.selectedThreadUserId = notification.residentUserId;
+              state.activeThreadUserId = null;
+            }
+            navigate('wiadomosci');
+          }
+        : notification.ticketId
+          ? () => navigate('zgloszenia')
+          : null,
     duration: 7500,
   });
 }
@@ -411,6 +495,10 @@ function renderActiveView(viewRoot) {
     renderWater(viewRoot, ctx);
   } else if (state.activeTab === 'rozliczenia') {
     renderSettlements(viewRoot, ctx);
+  } else if (state.activeTab === 'ogloszenia') {
+    renderAnnouncements(viewRoot, ctx);
+  } else if (state.activeTab === 'wiadomosci') {
+    renderMessages(viewRoot, ctx);
   } else if (state.activeTab === 'zgloszenia') {
     renderTickets(viewRoot, ctx);
   } else if (state.activeTab === 'konta') {
@@ -458,6 +546,18 @@ function renderShell() {
       label: 'Rozliczenia roczne',
       icon: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M5 3h7l4 4v10a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z"/><path d="M12 3v4h4M7 11h6M7 14h4"/></svg>`,
       pill: state.settlements.length > 0 ? state.settlements.length : null,
+    },
+    {
+      id: 'ogloszenia',
+      label: 'Ogłoszenia i uchwały',
+      icon: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 9v2h2.8l5.5 3.2V5.8L6.8 9H4Z"/><path d="M14.5 7.5a3.5 3.5 0 0 1 0 5"/></svg>`,
+      pill: state.announcementsCounts?.total > 0 ? state.announcementsCounts.total : null,
+    },
+    {
+      id: 'wiadomosci',
+      label: 'Wiadomości prywatne',
+      icon: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="4.5" width="14" height="11" rx="2"/><path d="m3.5 5.5 6.5 5 6.5-5"/></svg>`,
+      pill: state.totalUnreadMessages > 0 ? state.totalUnreadMessages : null,
     },
     {
       id: 'zgloszenia',
@@ -556,6 +656,11 @@ function renderShell() {
                                 ${
                                   n.type === 'annual_reading'
                                     ? `<button type="button" class="btn btn--ghost btn--xs" data-notif-open-reading="${escapeHtml(n.id)}">Zobacz odczyty</button>`
+                                    : ''
+                                }
+                                ${
+                                  n.type === 'dm_new' && n.residentUserId
+                                    ? `<button type="button" class="btn btn--ghost btn--xs" data-notif-open-dm="${escapeHtml(n.id)}">Odpowiedz</button>`
                                     : ''
                                 }
                                 ${
@@ -676,6 +781,22 @@ function renderShell() {
     });
   });
 
+  appEl.querySelectorAll('[data-notif-open-dm]').forEach((btn) => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const nid = btn.dataset.notifOpenDm;
+      const item = state.notifications.find((n) => n.id === nid);
+      if (item && !item.read) {
+        await actions.markNotificationRead(nid);
+      }
+      if (item?.residentUserId) {
+        state.selectedThreadUserId = item.residentUserId;
+        state.activeThreadUserId = null;
+      }
+      navigate('wiadomosci');
+    });
+  });
+
   appEl.querySelectorAll('[data-notif-open-reading]').forEach((btn) => {
     btn.addEventListener('click', async (e) => {
       e.stopPropagation();
@@ -700,6 +821,12 @@ function renderShell() {
     state.user = null;
     state.settlementDraft = null;
     state.notifOpen = false;
+    state.e2eeState = null;
+    state.e2eeInitializing = false;
+    state.managerMessageKeys = [];
+    state.dmDecryptedCache = {};
+    state.dmSafetyPairIds = {};
+    state.activeThreadResidentKey = null;
     seenNotificationIds.clear();
     renderLoginGate();
   });
