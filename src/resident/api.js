@@ -6,16 +6,17 @@ export function setUnauthorizedHandler(fn) {
 
 async function request(url, options = {}) {
   const { skipAuthRedirect = false, headers = {}, body, ...rest } = options;
+  const isFormData = typeof FormData !== 'undefined' && body instanceof FormData;
 
   const finalHeaders = {
-    'Content-Type': 'application/json',
+    ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
     ...headers,
   };
 
   const res = await fetch(url, {
     credentials: 'same-origin',
     headers: finalHeaders,
-    body: body !== undefined ? JSON.stringify(body) : undefined,
+    body: body !== undefined ? (isFormData ? body : JSON.stringify(body)) : undefined,
     ...rest,
   });
 
@@ -122,10 +123,24 @@ export const residentApi = {
       body: {},
     }),
 
-  // Resident tickets (real submissions)
-  getTickets: () => request('/api/resident/tickets'),
+  // Resident tickets (Salesforce-style support cases)
+  getTickets: (params = {}) => {
+    const qs = new URLSearchParams();
+    if (params.scope && params.scope !== 'all') qs.set('scope', params.scope);
+    if (params.category && params.category !== 'all') qs.set('category', params.category);
+    if (params.priority && params.priority !== 'all') qs.set('priority', params.priority);
+    if (params.status && params.status !== 'all') qs.set('status', params.status);
+    const s = qs.toString();
+    return request(`/api/resident/tickets${s ? `?${s}` : ''}`);
+  },
+  getTicket: (id) => request(`/api/resident/tickets/${encodeURIComponent(id)}`),
   createTicket: (payload) =>
     request('/api/resident/tickets', {
+      method: 'POST',
+      body: payload,
+    }),
+  addTicketComment: (id, payload) =>
+    request(`/api/resident/tickets/${encodeURIComponent(id)}/comments`, {
       method: 'POST',
       body: payload,
     }),

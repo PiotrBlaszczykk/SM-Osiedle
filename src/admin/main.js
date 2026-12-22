@@ -15,6 +15,7 @@ import { renderWater } from './views/water.js';
 import { renderAnnouncements } from './views/announcements.js';
 import { renderMessages } from './views/messages.js';
 import { ensureE2eeKeyState } from '../shared/e2ee.js';
+import { computeLocalTicketCounts, isTicketClosed } from '../shared/ticketUi.js';
 
 const appEl = document.getElementById('app');
 const toastRoot = document.getElementById('toast-root');
@@ -42,7 +43,14 @@ const state = {
   invitations: [],
   rates: [],
   tickets: [],
-  ticketsCounts: { total: 0, nowe: 0, w_trakcie: 0, zakonczone: 0 },
+  ticketsCounts: { total: 0, active: 0, history: 0, nowe: 0, zaplanowane: 0, w_trakcie: 0, gotowe: 0, bez_rozwiazania: 0 },
+  ticketScope: 'active',
+  ticketCategory: 'all',
+  ticketPriority: 'all',
+  ticketStatus: 'all',
+  ticketSearch: '',
+  selectedTicketId: null,
+  ticketMobileDetail: false,
   notifications: [],
   unreadCount: 0,
   settlements: [],
@@ -211,7 +219,7 @@ async function refreshData(scope = { all: true }) {
     tasks.push(
       api.getTickets().then((d) => {
         state.tickets = d.tickets || [];
-        state.ticketsCounts = d.counts || { total: 0, nowe: 0, w_trakcie: 0, zakonczone: 0 };
+        state.ticketsCounts = d.counts || computeLocalTicketCounts(state.tickets);
       })
     );
   }
@@ -352,14 +360,14 @@ function handleIncomingLiveNotification(payload) {
     state.unreadCount = state.notifications.filter((n) => !n.read).length;
   }
 
-  if (ticket && !state.tickets.some((t) => t.id === ticket.id)) {
-    state.tickets = [ticket, ...state.tickets];
-    state.ticketsCounts = {
-      total: state.tickets.length,
-      nowe: state.tickets.filter((t) => t.status === 'nowe').length,
-      w_trakcie: state.tickets.filter((t) => t.status === 'w_trakcie').length,
-      zakonczone: state.tickets.filter((t) => t.status === 'zakonczone').length,
-    };
+  if (ticket) {
+    const existingIdx = state.tickets.findIndex((t) => t.id === ticket.id);
+    if (existingIdx !== -1) {
+      state.tickets = [ticket, ...state.tickets.filter((t) => t.id !== ticket.id)];
+    } else {
+      state.tickets = [ticket, ...state.tickets];
+    }
+    state.ticketsCounts = computeLocalTicketCounts(state.tickets);
   }
 
   const isAnnualReading = notification.type === 'annual_reading' || Boolean(submission);
@@ -402,10 +410,29 @@ function handleIncomingLiveNotification(payload) {
             navigate('wiadomosci');
           }
         : notification.ticketId
-          ? () => navigate('zgloszenia')
+          ? () => openTicketFromNotification(notification.ticketId)
           : null,
     duration: 7500,
   });
+}
+
+function openTicketFromNotification(ticketId) {
+  state.notifOpen = false;
+  if (ticketId) {
+    state.selectedTicketId = ticketId;
+    state.ticketMobileDetail = true;
+    const found = state.tickets.find((t) => t.id === ticketId);
+    if (found) {
+      state.ticketScope = isTicketClosed(found) ? 'history' : 'active';
+      state.ticketCategory = 'all';
+      state.ticketPriority = 'all';
+      state.ticketStatus = 'all';
+    } else {
+      state.ticketScope = 'all';
+      refreshData({ tickets: true }).catch(() => {});
+    }
+  }
+  navigate('zgloszenia');
 }
 
 function startSse() {
@@ -777,7 +804,7 @@ function renderShell() {
       if (item && !item.read) {
         await actions.markNotificationRead(nid);
       }
-      navigate('zgloszenia');
+      openTicketFromNotification(item?.ticketId || null);
     });
   });
 

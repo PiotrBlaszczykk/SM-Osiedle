@@ -12,7 +12,7 @@ import { computeAnnualWindow, parseSimulatedDate } from './annualReadings.js';
 import authRoutes from './routes/auth.js';
 import usersRoutes from './routes/users.js';
 import invitationsRoutes from './routes/invitations.js';
-import ticketsRoutes, { residentTicketsRouter } from './routes/tickets.js';
+import ticketsRoutes, { residentTicketsRouter, ticketAttachmentsRouter } from './routes/tickets.js';
 import {
   adminAnnouncementsRouter,
   publicAnnouncementsRouter,
@@ -93,6 +93,9 @@ if (process.env.NODE_ENV !== 'production') {
 
 // Public/authenticated announcements board (strict redaction for locked items)
 app.use('/api/announcements', publicAnnouncementsRouter);
+
+// Protected support ticket attachments (requires auth: manager/admin OR ticket owner)
+app.use('/api/tickets', ticketAttachmentsRouter);
 
 // Auth endpoints
 app.use('/api/auth', authRoutes);

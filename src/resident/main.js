@@ -13,7 +13,9 @@ import {
 } from './importantBanner.js';
 import { formatDateTime } from '../admin/calc.js';
 import { connectResidentNotificationStream, residentApi, setUnauthorizedHandler } from './api.js';
-import { renderResidentAnnouncements, renderResidentMessages, renderResidentTickets } from './views/extras.js';
+import { renderResidentAnnouncements, renderResidentMessages } from './views/extras.js';
+import { renderResidentTickets } from './views/tickets.js';
+import { computeLocalTicketCounts, isTicketClosed } from '../shared/ticketUi.js';
 import { ensureE2eeKeyState } from '../shared/e2ee.js';
 import { createDevDateController } from './devDateWidget.js';
 import { renderResidentAuth } from './views/auth.js';
@@ -44,6 +46,12 @@ const state = {
   importantPending: [],
   announcementsFilter: 'all',
   tickets: [],
+  ticketsCounts: { total: 0, active: 0, history: 0, nowe: 0, zaplanowane: 0, w_trakcie: 0, gotowe: 0, bez_rozwiazania: 0 },
+  ticketScope: 'active',
+  ticketCategory: 'all',
+  ticketSearch: '',
+  selectedTicketId: null,
+  ticketMobileDetail: false,
   messages: [],
   unreadMessages: 0,
   notifications: [],
@@ -136,8 +144,12 @@ function handleResLiveNotification(payload) {
   }
   if (ticket) {
     const idx = state.tickets.findIndex((t) => t.id === ticket.id);
-    if (idx !== -1) state.tickets[idx] = ticket;
-    else state.tickets = [ticket, ...state.tickets];
+    if (idx !== -1) {
+      state.tickets = state.tickets.map((t, i) => (i === idx ? ticket : t));
+    } else {
+      state.tickets = [ticket, ...state.tickets];
+    }
+    state.ticketsCounts = computeLocalTicketCounts(state.tickets);
   }
   if (importantAnnouncement && importantAnnouncement.id) {
     const annWithStatus = {
@@ -476,7 +488,9 @@ function renderShell() {
                                     ? `<button type="button" class="btn btn--ghost btn--xs" data-res-notif-open="wiadomosci" data-res-notif-id="${escapeHtml(n.id)}">Otwórz wiadomość</button>`
                                     : n.type === 'important_announcement'
                                       ? `<button type="button" class="btn btn--ghost btn--xs" data-res-notif-ann-id="${escapeHtml(n.relatedId || '')}" data-res-notif-id="${escapeHtml(n.id)}">Wyświetl ogłoszenie</button>`
-                                      : `<button type="button" class="btn btn--ghost btn--xs" data-res-notif-open="zgloszenia" data-res-notif-id="${escapeHtml(n.id)}">Zobacz</button>`
+                                      : n.type === 'ticket_comment' || n.type === 'ticket_status'
+                                        ? `<button type="button" class="btn btn--ghost btn--xs" data-res-notif-ticket-id="${escapeHtml(n.relatedId || n.ticketId || '')}" data-res-notif-id="${escapeHtml(n.id)}">Otwórz sprawę</button>`
+                                        : `<button type="button" class="btn btn--ghost btn--xs" data-res-notif-open="zgloszenia" data-res-notif-id="${escapeHtml(n.id)}">Zobacz</button>`
                                 }
                               </div>
                             </div>
@@ -509,7 +523,13 @@ function renderShell() {
         </button>
         <button type="button" class="res-tab ${state.activeTab === 'zgloszenia' ? 'is-active' : ''}" data-res-tab="zgloszenia">
           Zgłoszenia
-          ${state.tickets.length > 0 ? `<span class="sidenav__pill" style="margin-left:4px;">${state.tickets.length}</span>` : ''}
+          ${
+            (state.ticketsCounts?.active ?? 0) > 0
+              ? `<span class="sidenav__pill" style="margin-left:4px;" title="Aktywne zgłoszenia">${state.ticketsCounts.active}</span>`
+              : state.tickets.length > 0
+                ? `<span class="sidenav__pill" style="margin-left:4px;">${state.tickets.length}</span>`
+                : ''
+          }
         </button>
         <button type="button" class="res-tab ${state.activeTab === 'wiadomosci' ? 'is-active' : ''}" data-res-tab="wiadomosci">
           Wiadomości
@@ -588,6 +608,38 @@ function renderShell() {
     });
   });
 
+  appEl.querySelectorAll('[data-res-notif-ticket-id]').forEach((btn) => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const nid = btn.dataset.resNotifId;
+      const ticketId = btn.dataset.resNotifTicketId;
+      state.notifOpen = false;
+      if (nid) {
+        await residentApi.markNotificationRead(nid).catch(() => {});
+        state.notifications = state.notifications.map((n) => (n.id === nid ? { ...n, read: true } : n));
+        state.unreadNotifications = state.notifications.filter((n) => !n.read).length;
+      }
+      if (ticketId) {
+        state.selectedTicketId = ticketId;
+        state.ticketMobileDetail = true;
+        const found = state.tickets.find((t) => t.id === ticketId);
+        if (found) {
+          state.ticketScope = isTicketClosed(found) ? 'history' : 'active';
+          state.ticketCategory = 'all';
+        } else {
+          state.ticketScope = 'all';
+          state.ticketCategory = 'all';
+          const res = await residentApi.getTickets().catch(() => null);
+          if (res) {
+            state.tickets = res.tickets || [];
+            state.ticketsCounts = res.counts || computeLocalTicketCounts(state.tickets);
+          }
+        }
+      }
+      navigateRes('zgloszenia');
+    });
+  });
+
   appEl.querySelectorAll('[data-res-notif-open]').forEach((btn) => {
     btn.addEventListener('click', async (e) => {
       e.stopPropagation();
@@ -616,6 +668,12 @@ function renderShell() {
     state.announcements = [];
     state.importantPending = [];
     state.tickets = [];
+    state.ticketsCounts = { total: 0, active: 0, history: 0, nowe: 0, zaplanowane: 0, w_trakcie: 0, gotowe: 0, bez_rozwiazania: 0 };
+    state.selectedTicketId = null;
+    state.ticketScope = 'active';
+    state.ticketCategory = 'all';
+    state.ticketSearch = '';
+    state.ticketMobileDetail = false;
     state.messages = [];
     state.notifications = [];
     state.unreadMessages = 0;
@@ -649,9 +707,33 @@ function renderShell() {
       user: state.user,
       apartments: state.residentData?.apartments || (apt ? [apt] : []),
       tickets: state.tickets,
-      onTicketCreated: async () => {
-        const res = await residentApi.getTickets().catch(() => null);
-        if (res) state.tickets = res.tickets || [];
+      ticketsCounts: state.ticketsCounts,
+      scope: state.ticketScope,
+      category: state.ticketCategory,
+      search: state.ticketSearch,
+      selectedTicketId: state.selectedTicketId,
+      mobileDetailOpen: state.ticketMobileDetail,
+      onStateChange: (patch) => {
+        Object.assign(state, patch);
+        renderShell();
+      },
+      onTicketUpdated: async ({ updatedTicket = null, selectTicketId = null, scope = null, category = null, mobileDetailOpen = null } = {}) => {
+        if (scope) state.ticketScope = scope;
+        if (category) state.ticketCategory = category;
+        if (typeof mobileDetailOpen === 'boolean') state.ticketMobileDetail = mobileDetailOpen;
+        if (selectTicketId) state.selectedTicketId = selectTicketId;
+        if (updatedTicket) {
+          const idx = state.tickets.findIndex((t) => t.id === updatedTicket.id);
+          if (idx !== -1) state.tickets = state.tickets.map((t, i) => (i === idx ? updatedTicket : t));
+          else state.tickets = [updatedTicket, ...state.tickets];
+          state.ticketsCounts = computeLocalTicketCounts(state.tickets);
+        } else {
+          const res = await residentApi.getTickets().catch(() => null);
+          if (res) {
+            state.tickets = res.tickets || [];
+            state.ticketsCounts = res.counts || computeLocalTicketCounts(state.tickets);
+          }
+        }
         renderShell();
       },
       onOpenMessages: () => navigateRes('wiadomosci'),
@@ -750,6 +832,7 @@ async function initSession() {
       ? impRes.pending
       : state.announcements.filter((a) => a.important && !a.acknowledged);
     state.tickets = tktRes?.tickets || [];
+    state.ticketsCounts = tktRes?.counts || computeLocalTicketCounts(state.tickets);
     state.messages = msgRes?.messages || [];
     state.unreadMessages = msgRes?.unreadCount || 0;
     state.managerMessageKeys = msgRes?.managerKeys || [];

@@ -177,13 +177,30 @@ export const api = {
   cancelInvitation: (id) =>
     request(`/api/admin/invitations/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
-  // Tickets
-  getTickets: (status) => {
-    const qs = status && status !== 'all' ? `?status=${encodeURIComponent(status)}` : '';
-    return request(`/api/admin/tickets${qs}`);
+  // Tickets (Salesforce Case Console)
+  getTickets: (params = {}) => {
+    const qs = new URLSearchParams();
+    if (typeof params === 'string') {
+      if (params && params !== 'all') qs.set('status', params);
+    } else if (params && typeof params === 'object') {
+      if (params.scope && params.scope !== 'all') qs.set('scope', params.scope);
+      if (params.category && params.category !== 'all') qs.set('category', params.category);
+      if (params.priority && params.priority !== 'all') qs.set('priority', params.priority);
+      if (params.status && params.status !== 'all') qs.set('status', params.status);
+    }
+    const s = qs.toString();
+    return request(`/api/admin/tickets${s ? `?${s}` : ''}`);
   },
+  getTicket: (id) => request(`/api/admin/tickets/${encodeURIComponent(id)}`),
   updateTicket: (id, patch) =>
     request(`/api/admin/tickets/${encodeURIComponent(id)}`, { method: 'PATCH', body: patch }),
+  addTicketComment: (id, payload) =>
+    request(`/api/admin/tickets/${encodeURIComponent(id)}/comments`, {
+      method: 'POST',
+      body: payload,
+    }),
+  deleteTicket: (id) =>
+    request(`/api/admin/tickets/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   simulateTicket: () => request('/api/admin/tickets/simulate', { method: 'POST' }),
 
   // Notifications

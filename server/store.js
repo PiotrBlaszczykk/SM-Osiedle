@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { migrateTicketsInStore } from './tickets.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const DATA_DIR = process.env.DATA_DIR
@@ -10,6 +11,7 @@ export const DATA_DIR = process.env.DATA_DIR
 export const STORE_PATH = path.join(DATA_DIR, 'store.json');
 export const SECRET_PATH = path.join(DATA_DIR, '.secret');
 export const UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
+export const TICKETS_UPLOADS_DIR = path.join(UPLOADS_DIR, 'tickets');
 
 export const STANDARD_AREAS = [64.7, 78.5];
 export const DEFAULT_ADMIN_EMAIL = 'admin@sm-lasowice.pl';
@@ -268,6 +270,12 @@ export function ensureUploadsDir() {
   }
 }
 
+export function ensureTicketUploadsDir() {
+  if (!fs.existsSync(TICKETS_UPLOADS_DIR)) {
+    fs.mkdirSync(TICKETS_UPLOADS_DIR, { recursive: true });
+  }
+}
+
 export function ensureDataDir() {
   fs.mkdirSync(DATA_DIR, { recursive: true });
 }
@@ -445,6 +453,7 @@ function createInitialStore() {
       },
     ],
     tickets,
+    ticketSequence: tickets.length,
     notifications,
     rates,
     settlements: [],
@@ -534,6 +543,9 @@ function migrateStore(store) {
   }
   if (!Array.isArray(store.waterImports)) {
     store.waterImports = [];
+    dirty = true;
+  }
+  if (migrateTicketsInStore(store)) {
     dirty = true;
   }
   if (!Array.isArray(store.announcements)) {
