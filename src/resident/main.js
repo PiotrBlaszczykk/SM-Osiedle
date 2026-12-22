@@ -41,6 +41,8 @@ const state = {
   annualFetchedAtMs: Date.now(),
   annualDrafts: {},
   waterData: null,
+  annualSettlementsData: null,
+  selectedSettlementYearByApt: {},
   activeTab: readInitialTab(),
   announcements: [],
   importantPending: [],
@@ -300,6 +302,8 @@ setUnauthorizedHandler(() => {
   state.annualData = null;
   state.annualDrafts = {};
   state.waterData = null;
+  state.annualSettlementsData = null;
+  state.selectedSettlementYearByApt = {};
   state.importantPending = [];
   if (annualModalRoot) annualModalRoot.innerHTML = '';
   closeImportantAnnouncementModal();
@@ -665,6 +669,8 @@ function renderShell() {
     state.annualData = null;
     state.annualDrafts = {};
     state.waterData = null;
+    state.annualSettlementsData = null;
+    state.selectedSettlementYearByApt = {};
     state.announcements = [];
     state.importantPending = [];
     state.tickets = [];
@@ -782,6 +788,8 @@ function renderShell() {
     annualData: state.annualData,
     annualDrafts: state.annualDrafts,
     waterData: state.waterData,
+    annualSettlementsData: state.annualSettlementsData,
+    selectedSettlementYearByApt: state.selectedSettlementYearByApt,
     annualModalRoot,
     onSelectApartment: (aptId) => {
       state.selectedApartmentId = aptId;
@@ -789,6 +797,13 @@ function renderShell() {
     },
     onSelectYear: (year) => {
       state.selectedFeeYear = year;
+      renderShell();
+    },
+    onSelectSettlementYear: (apartmentCode, year) => {
+      state.selectedSettlementYearByApt = {
+        ...state.selectedSettlementYearByApt,
+        [apartmentCode]: year,
+      };
       renderShell();
     },
     onProfileUpdated: async () => {
@@ -813,10 +828,11 @@ async function initSession() {
     return;
   }
   try {
-    const [residentData, annualData, waterData, annRes, impRes, tktRes, msgRes, ntfRes] = await Promise.all([
+    const [residentData, annualData, waterData, annualSettlementsData, annRes, impRes, tktRes, msgRes, ntfRes] = await Promise.all([
       residentApi.getResidentMe(),
       residentApi.getAnnualReadings().catch(() => null),
       residentApi.getWater().catch(() => null),
+      residentApi.listAnnualSettlements().catch(() => null),
       residentApi.getAnnouncements().catch(() => null),
       residentApi.getImportantAnnouncements().catch(() => null),
       residentApi.getTickets().catch(() => null),
@@ -827,6 +843,7 @@ async function initSession() {
     state.user = state.residentData.user;
     state.annualData = annualData;
     state.waterData = waterData;
+    state.annualSettlementsData = annualSettlementsData;
     state.announcements = annRes?.announcements || [];
     state.importantPending = Array.isArray(impRes?.pending)
       ? impRes.pending

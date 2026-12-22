@@ -29,6 +29,10 @@ import {
   residentAnnualRouter,
 } from './routes/annualReadings.js';
 import { adminWaterRouter, residentWaterRouter } from './routes/water.js';
+import {
+  adminAnnualSettlementsRouter,
+  residentAnnualSettlementsRouter,
+} from './routes/annualSettlements.js';
 
 const PORT = Number.parseInt(process.env.PORT || '3001', 10);
 
@@ -105,6 +109,7 @@ app.use('/api/annual-readings', annualWindowRouter);
 
 // Protect ALL /api/admin/* endpoints
 app.use('/api/resident/annual-readings', residentAnnualRouter);
+app.use('/api/resident/annual-settlements', residentAnnualSettlementsRouter);
 app.use('/api/resident/water', residentWaterRouter);
 app.use('/api/resident/announcements', residentAnnouncementsRouter);
 app.use('/api/resident/tickets', residentTicketsRouter);
@@ -120,6 +125,7 @@ app.use('/api/admin/rates', ratesRoutes);
 app.use('/api/admin/settlements', settlementsRoutes);
 app.use('/api/admin/apartments', apartmentsRoutes);
 app.use('/api/admin/annual-readings', adminAnnualRouter);
+app.use('/api/admin/annual-settlements', adminAnnualSettlementsRouter);
 app.use('/api/admin/water', adminWaterRouter);
 app.use('/api/admin/announcements', adminAnnouncementsRouter);
 app.use('/api/admin/messages', adminMessagesRouter);

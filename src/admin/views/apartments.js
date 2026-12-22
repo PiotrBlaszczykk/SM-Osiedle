@@ -440,6 +440,16 @@ export function renderApartments(container, ctx) {
 
   if (!selectedApt) return;
 
+  container.querySelector('[data-open-apt-settlement]')?.addEventListener('click', (e) => {
+    const code = e.currentTarget.dataset.openAptSettlement;
+    if (!code) return;
+    state.settlementsSubTab = 'pdf';
+    if (!state.annualSettlementsUi) state.annualSettlementsUi = {};
+    state.annualSettlementsUi.selectedApt = code;
+    state.annualSettlementsUi.aptHistoryForCode = null;
+    ctx.navigate?.('rozliczenia');
+  });
+
   // Send new invitation form
   const inviteForm = container.querySelector('#apt-invite-form');
   inviteForm?.addEventListener('submit', async (e) => {
@@ -823,7 +833,12 @@ function renderDetailHtml(apt, { apartments, residentAccounts, assignedGarages, 
         <h2 id="apt-detail-title" class="card__title" style="font-size:1.35rem;">${escapeHtml(apt.address)}</h2>
         <p class="card__sub">Blok ${escapeHtml(apt.block)} · Klatka ${apt.staircase} · ${escapeHtml(apt.floorLabel)}</p>
       </div>
-      <span class="badge ${meta.cls}">${meta.label}</span>
+      <div style="display:flex;flex-direction:column;align-items:flex-end;gap:8px;">
+        <span class="badge ${meta.cls}">${meta.label}</span>
+        <button type="button" class="btn btn--ghost btn--xs" data-open-apt-settlement="${escapeHtml(apt.number)}">
+          Rozliczenie roczne →
+        </button>
+      </div>
     </div>
 
     <div class="apt-info-grid">

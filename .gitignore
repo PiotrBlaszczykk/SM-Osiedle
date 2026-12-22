@@ -7,3 +7,9 @@ dist
 server/data/.secret
 server/data/store.json
 *.traineddata
+server/data/uploads/
+server/data/annual-settlements/
+server/data/.settlement-key
+server/data/*.key
+server/data/dev_outbox.json
+*.enc

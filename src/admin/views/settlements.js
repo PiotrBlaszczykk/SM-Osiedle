@@ -10,6 +10,7 @@ import {
   recalculateSettlement,
 } from '../calc.js';
 import { renderAdminAnnualReadingsSection } from './annualReadingsSection.js';
+import { renderAdminAnnualSettlementsSection } from './annualSettlementsSection.js';
 
 const METHOD_LABELS = {
   excel: 'Excel (.xlsx/.xls)',
@@ -156,14 +157,38 @@ export function renderSettlements(container, ctx) {
     )
     .join('');
 
-  const activeSubTab = state.settlementsSubTab || 'readings';
+  const activeSubTab = state.settlementsSubTab || 'pdf';
   const arSummary = state.annualReadings?.summary || null;
   const readingsPill = arSummary
     ? `${arSummary.submittedCount}/${arSummary.totalWithMeters}`
     : null;
+  const pdfCov = state.annualSettlementsOverview?.coverage || null;
+  const pdfPill = pdfCov
+    ? `${pdfCov.uploadedCount}/${pdfCov.totalApartments || 72}`
+    : null;
 
   const subTabsHtml = `
     <div class="subtab-bar" role="tablist" aria-label="Sekcje rozliczeń rocznych">
+      <button
+        type="button"
+        role="tab"
+        aria-selected="${activeSubTab === 'pdf'}"
+        class="subtab-btn ${activeSubTab === 'pdf' ? 'is-active' : ''}"
+        data-settlements-subtab="pdf"
+      >
+        <span>Rozliczenia roczne PDF (szyfrowane)</span>
+        ${pdfPill !== null ? `<span class="subtab-btn__pill num">${pdfPill}</span>` : ''}
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected="${activeSubTab === 'finance'}"
+        class="subtab-btn ${activeSubTab === 'finance' ? 'is-active' : ''}"
+        data-settlements-subtab="finance"
+      >
+        <span>Kalkulator stawek (XLSX / PNG)</span>
+        ${settlements.length > 0 ? `<span class="subtab-btn__pill num">${settlements.length}</span>` : ''}
+      </button>
       <button
         type="button"
         role="tab"
@@ -173,16 +198,6 @@ export function renderSettlements(container, ctx) {
       >
         <span>Stany liczników od mieszkańców (31 gru – 6 sty)</span>
         ${readingsPill !== null ? `<span class="subtab-btn__pill num">${readingsPill}</span>` : ''}
-      </button>
-      <button
-        type="button"
-        role="tab"
-        aria-selected="${activeSubTab === 'finance'}"
-        class="subtab-btn ${activeSubTab === 'finance' ? 'is-active' : ''}"
-        data-settlements-subtab="finance"
-      >
-        <span>Stawki i import rozliczeń finansowych</span>
-        ${settlements.length > 0 ? `<span class="subtab-btn__pill num">${settlements.length}</span>` : ''}
       </button>
     </div>
   `;
@@ -195,12 +210,35 @@ export function renderSettlements(container, ctx) {
         state.settlementsSubTab = nextTab;
         if (nextTab === 'readings' && !state.annualReadings) {
           refreshData({ annualReadings: true });
+        } else if (nextTab === 'pdf' && !state.annualSettlementsOverview) {
+          refreshData({ annualSettlements: true });
         } else {
           ctx.renderView();
         }
       });
     });
   };
+
+  if (activeSubTab === 'pdf') {
+    container.innerHTML = `
+      <div class="page-head">
+        <div>
+          <p class="page-head__eyebrow">Moduł rozliczeń rocznych PDF · AES-256-GCM</p>
+          <h1 class="page-head__title"><span class="silver-text">Rozliczenia roczne PDF (szyfrowane)</span></h1>
+          <p class="page-head__sub">Wgrywaj indywidualne rozliczenia PDF dla wszystkich 72 lokali i kolejnych lat, przeglądaj szczegółowe zestawienia oraz udostępniaj je mieszkańcom w pełni zaszyfrowanej formie.</p>
+        </div>
+      </div>
+
+      ${subTabsHtml}
+      <div id="admin-annual-settlements-root"></div>
+    `;
+    bindSubTabs();
+    const pdfRoot = container.querySelector('#admin-annual-settlements-root');
+    if (pdfRoot) {
+      renderAdminAnnualSettlementsSection(pdfRoot, ctx);
+    }
+    return;
+  }
 
   if (activeSubTab === 'readings') {
     container.innerHTML = `

@@ -483,6 +483,7 @@ function createInitialStore() {
     announcementAcknowledgements: [],
     directMessages: [],
     residentNotifications: [],
+    annualSettlements: [],
   };
 }
 
@@ -573,6 +574,10 @@ function migrateStore(store) {
   }
   if (!Array.isArray(store.residentNotifications)) {
     store.residentNotifications = [];
+    dirty = true;
+  }
+  if (!Array.isArray(store.annualSettlements)) {
+    store.annualSettlements = [];
     dirty = true;
   }
   if (!Array.isArray(store.waterRates) || store.waterRates.length === 0) {

@@ -8,6 +8,7 @@ import {
   renderResidentWaterSectionHtml,
 } from '../waterSection.js';
 import { residentApi } from '../api.js';
+import { renderAnnualSettlementDashboardHtml } from '../../shared/annualSettlementUi.js';
 
 function computePreview(user, apartmentLabel, settings) {
   const parts = [];
@@ -128,9 +129,12 @@ export function renderResidentPanel(
     annualData,
     annualDrafts = {},
     waterData = null,
+    annualSettlementsData = null,
+    selectedSettlementYearByApt = {},
     annualModalRoot,
     onSelectApartment,
     onSelectYear,
+    onSelectSettlementYear,
     onProfileUpdated,
     onAnnualSubmitted,
     showToast,
@@ -162,6 +166,56 @@ export function renderResidentPanel(
     user.apartmentNumbers?.length > 0 ? user.apartmentNumbers.join(', ') : apartment.number;
 
   const aptDraft = annualDrafts[apartment.number] || { values: {}, checked: false };
+
+  const allSettlementRecords = Array.isArray(annualSettlementsData?.records)
+    ? annualSettlementsData.records
+    : [];
+  const aptSettlementRecords = allSettlementRecords
+    .filter((r) => r.apartmentCode === apartment.number)
+    .sort((a, b) => Number(b.year) - Number(a.year));
+  const aptSettlementYears = [...new Set(aptSettlementRecords.map((r) => Number(r.year)).filter(Number.isFinite))].sort(
+    (a, b) => b - a
+  );
+  const chosenSettlementYear = selectedSettlementYearByApt[apartment.number] || aptSettlementYears[0] || null;
+  const activeSettlementRecord =
+    aptSettlementRecords.find((r) => Number(r.year) === Number(chosenSettlementYear)) ||
+    aptSettlementRecords[0] ||
+    null;
+
+  const annualSettlementSectionHtml = `
+    <section class="card as-resident-section" id="res-annual-settlement-section" aria-labelledby="res-annual-settlement-title" style="margin-bottom:22px;">
+      <div class="card__header" style="margin-bottom:4px;">
+        <div>
+          <h2 id="res-annual-settlement-title" class="card__title">Roczne rozliczenie lokalu ${escapeHtml(apartment.number)}</h2>
+          <p class="card__sub">Pełne, szyfrowane zestawienie roczne czynszu, wody, ścieków, pozostałych opłat oraz salda końcowego wraz z pobraniem oryginalnego PDF.</p>
+        </div>
+        ${
+          aptSettlementYears.length > 0
+            ? `<span class="as-security-badge" title="Dokumenty przechowywane w postaci zaszyfrowanej AES-256-GCM">
+                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+                  <path d="M10 2.5 4.2 5v4.6c0 3.7 2.5 6.9 5.8 7.9 3.3-1 5.8-4.2 5.8-7.9V5L10 2.5Z" stroke-linejoin="round"/>
+                  <path d="m7.6 10.1 1.7 1.7 3.3-3.5" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+                <span>Dostępne lata: ${aptSettlementYears.length}</span>
+              </span>`
+            : ''
+        }
+      </div>
+      ${
+        activeSettlementRecord
+          ? renderAnnualSettlementDashboardHtml({
+              record: activeSettlementRecord,
+              availableYears: aptSettlementYears,
+              mode: 'resident',
+              showDelete: false,
+            })
+          : `<div class="as-empty-card">
+              <strong>Brak wgranego rozliczenia rocznego PDF dla tego lokalu.</strong>
+              <span>Gdy zarządca wgra roczne rozliczenie lokalu ${escapeHtml(apartment.number)}, pojawi się ono automatycznie w tym miejscu wraz z możliwością pobrania pliku PDF.</span>
+            </div>`
+      }
+    </section>
+  `;
 
   container.innerHTML = `
     <div class="page-head">
@@ -231,6 +285,9 @@ export function renderResidentPanel(
       draftValues: aptDraft.values,
       confirmChecked: aptDraft.checked,
     })}
+
+    <!-- Sekcja Roczne rozliczenie lokalu (PDF szyfrowane) -->
+    ${annualSettlementSectionHtml}
 
     <!-- Sekcja Woda i historia zużycia -->
     ${renderResidentWaterSectionHtml({ waterData, apartment })}
@@ -431,6 +488,22 @@ export function renderResidentPanel(
 
   container.querySelector('#res-fee-year')?.addEventListener('change', (e) => {
     onSelectYear(Number.parseInt(e.target.value, 10));
+  });
+
+  container.querySelectorAll('#res-annual-settlement-section [data-as-select-year]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const y = Number.parseInt(btn.dataset.asSelectYear, 10);
+      if (Number.isInteger(y)) {
+        onSelectSettlementYear?.(apartment.number, y);
+      }
+    });
+  });
+
+  container.querySelector('#res-annual-settlement-section [data-as-year-select]')?.addEventListener('change', (e) => {
+    const y = Number.parseInt(e.target.value, 10);
+    if (Number.isInteger(y)) {
+      onSelectSettlementYear?.(apartment.number, y);
+    }
   });
 
   const form = container.querySelector('#res-profile-form');

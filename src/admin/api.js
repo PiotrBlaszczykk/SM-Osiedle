@@ -232,6 +232,54 @@ export const api = {
   getSampleUrl: (type, year) =>
     `/api/admin/settlements/sample/${encodeURIComponent(type)}?year=${encodeURIComponent(year)}`,
 
+  // Encrypted annual PDF settlements (AES-256-GCM at rest)
+  previewAnnualSettlements: (files, { yearOverride = null } = {}) => {
+    const form = new FormData();
+    for (const f of Array.from(files || [])) {
+      form.append('files', f);
+    }
+    if (yearOverride !== null && yearOverride !== undefined && String(yearOverride).trim() !== '') {
+      form.append('yearOverride', String(yearOverride).trim());
+    }
+    return request('/api/admin/annual-settlements/preview', { method: 'POST', body: form });
+  },
+  uploadAnnualSettlements: (files, { yearOverride = null, overwrite = false } = {}) => {
+    const form = new FormData();
+    for (const f of Array.from(files || [])) {
+      form.append('files', f);
+    }
+    if (yearOverride !== null && yearOverride !== undefined && String(yearOverride).trim() !== '') {
+      form.append('yearOverride', String(yearOverride).trim());
+    }
+    form.append('overwrite', overwrite ? 'true' : 'false');
+    return request('/api/admin/annual-settlements/upload', { method: 'POST', body: form });
+  },
+  listAnnualSettlements: ({ year = null, apartmentCode = '', search = '' } = {}) => {
+    const params = new URLSearchParams();
+    if (year !== null && year !== undefined && String(year).trim() !== '') {
+      params.set('year', String(year));
+    }
+    if (apartmentCode) params.set('apartmentCode', String(apartmentCode));
+    if (search) params.set('search', String(search));
+    const qs = params.toString();
+    return request(`/api/admin/annual-settlements${qs ? `?${qs}` : ''}`);
+  },
+  getAnnualSettlementsByApartment: (apartmentCode) => {
+    const parts = String(apartmentCode || '').trim().split('/');
+    if (parts.length === 2 && parts[0] && parts[1]) {
+      return request(
+        `/api/admin/annual-settlements/apartment/${encodeURIComponent(parts[0])}/${encodeURIComponent(parts[1])}`
+      );
+    }
+    return request(
+      `/api/admin/annual-settlements/apartment?apartmentCode=${encodeURIComponent(String(apartmentCode || ''))}`
+    );
+  },
+  deleteAnnualSettlementRecord: (id) =>
+    request(`/api/admin/annual-settlements/record/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  getAnnualSettlementPdfUrl: (id) =>
+    `/api/admin/annual-settlements/record/${encodeURIComponent(id)}/pdf`,
+
   // Annual meter readings (Dec 31 – Jan 6)
   getAnnualWindow: () => request('/api/annual-readings/window'),
   getAdminAnnualReadings: ({ year = null, onlyWithMeters = true } = {}) => {

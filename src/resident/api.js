@@ -98,6 +98,17 @@ export const residentApi = {
   // Water meters history (sanitized resident endpoint)
   getWater: () => request('/api/resident/water'),
 
+  // Encrypted annual PDF settlements (strictly scoped to own apartments)
+  listAnnualSettlements: (params = {}) => {
+    const qs = new URLSearchParams();
+    if (params.apartmentCode) qs.set('apartmentCode', String(params.apartmentCode));
+    if (params.year) qs.set('year', String(params.year));
+    const s = qs.toString();
+    return request(`/api/resident/annual-settlements${s ? `?${s}` : ''}`);
+  },
+  getAnnualSettlementPdfUrl: (id) =>
+    `/api/resident/annual-settlements/${encodeURIComponent(id)}/pdf`,
+
   // Annual meter readings (Dec 31 – Jan 6)
   getAnnualReadings: () => request('/api/resident/annual-readings'),
   submitAnnualReadings: (apartmentCode, { confirmed = true, readings }) =>

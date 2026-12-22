@@ -54,7 +54,10 @@ const state = {
   notifications: [],
   unreadCount: 0,
   settlements: [],
-  settlementsSubTab: 'readings',
+  settlementsSubTab: 'pdf',
+  annualSettlementsOverview: null,
+  annualSettlementsLoading: false,
+  annualSettlementsUi: null,
   annualReadings: null,
   annualReadingsYear: null,
   annualReadingsOnlyWithMeters: true,
@@ -253,6 +256,16 @@ async function refreshData(scope = { all: true }) {
       api.getSettlements().then((d) => {
         state.settlements = d.settlements || [];
       })
+    );
+  }
+  if (scope.all || scope.annualSettlements) {
+    tasks.push(
+      api
+        .listAnnualSettlements()
+        .then((d) => {
+          state.annualSettlementsOverview = d;
+        })
+        .catch(() => {})
     );
   }
   if (scope.all || scope.annualReadings) {
@@ -572,7 +585,12 @@ function renderShell() {
       id: 'rozliczenia',
       label: 'Rozliczenia roczne',
       icon: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M5 3h7l4 4v10a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z"/><path d="M12 3v4h4M7 11h6M7 14h4"/></svg>`,
-      pill: state.settlements.length > 0 ? state.settlements.length : null,
+      pill:
+        state.annualSettlementsOverview?.coverage?.uploadedCount > 0
+          ? `${state.annualSettlementsOverview.coverage.uploadedCount}/${state.annualSettlementsOverview.coverage.totalApartments || 72}`
+          : state.settlements.length > 0
+            ? state.settlements.length
+            : null,
     },
     {
       id: 'ogloszenia',
