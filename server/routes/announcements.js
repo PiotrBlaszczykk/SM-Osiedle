@@ -3,8 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Router } from 'express';
 import multer from 'multer';
-import { getAuthenticatedUser } from '../auth.js';
-import { UPLOADS_DIR, ensureUploadsDir, loadStore, saveStore } from '../store.js';
+import { getAuthenticatedUser, requireAuth, requireRole } from '../auth.js';
+import { broadcastToResident } from '../notifications.js';
+import { UPLOADS_DIR, ensureUploadsDir, getUserApartments, loadStore, saveStore } from '../store.js';
 
 const VALID_CATEGORIES = new Set(['ogloszenie', 'uchwala', 'dokument', 'awaria', 'zebranie']);
 const VALID_VISIBILITIES = new Set(['public', 'members_only']);
@@ -141,7 +142,84 @@ function cleanupReqFiles(req) {
   }
 }
 
-function serializeFull(a) {
+function getVerifiedResidents(store) {
+  return (store.users || []).filter(
+    (u) => u.role === 'mieszkaniec' && u.emailVerified !== false
+  );
+}
+
+function buildUserAckMap(store, userId) {
+  const map = new Map();
+  if (!userId) return map;
+  for (const ack of store.announcementAcknowledgements || []) {
+    if (ack.userId === userId) {
+      map.set(ack.announcementId, ack);
+    }
+  }
+  return map;
+}
+
+function buildAdminAckStats(store, announcementId) {
+  const residents = getVerifiedResidents(store);
+  const residentIdSet = new Set(residents.map((u) => u.id));
+  const ackedUserIds = new Set();
+  for (const ack of store.announcementAcknowledgements || []) {
+    if (ack.announcementId === announcementId && residentIdSet.has(ack.userId)) {
+      ackedUserIds.add(ack.userId);
+    }
+  }
+  return {
+    acknowledgedCount: ackedUserIds.size,
+    totalResidentsCount: residents.length,
+  };
+}
+
+function notifyResidentsOfImportantAnnouncement(store, entry) {
+  const residents = getVerifiedResidents(store);
+  if (residents.length === 0) return [];
+
+  if (!Array.isArray(store.residentNotifications)) store.residentNotifications = [];
+  const ackedSet = new Set(
+    (store.announcementAcknowledgements || [])
+      .filter((a) => a.announcementId === entry.id)
+      .map((a) => a.userId)
+  );
+
+  const nowIso = new Date().toISOString();
+  const pushes = [];
+
+  for (const resident of residents) {
+    if (ackedSet.has(resident.id)) continue;
+    const alreadyHasUnread = store.residentNotifications.some(
+      (n) =>
+        n.userId === resident.id &&
+        n.type === 'important_announcement' &&
+        n.relatedId === entry.id &&
+        !n.read
+    );
+    if (alreadyHasUnread) continue;
+
+    const notification = {
+      id: `rntf-${crypto.randomUUID().slice(0, 8)}`,
+      userId: resident.id,
+      type: 'important_announcement',
+      title: 'Nowe ważne ogłoszenie',
+      message: entry.title.slice(0, 160),
+      relatedId: entry.id,
+      read: false,
+      createdAt: nowIso,
+    };
+    store.residentNotifications.unshift(notification);
+    const unreadCount = store.residentNotifications.filter(
+      (n) => n.userId === resident.id && !n.read
+    ).length;
+    pushes.push({ userId: resident.id, notification, unreadCount });
+  }
+
+  return pushes;
+}
+
+function serializeFull(a, opts = {}) {
   const attachments = Array.isArray(a.attachments)
     ? a.attachments.map((att) => ({
         id: att.id,
@@ -152,7 +230,7 @@ function serializeFull(a) {
       }))
     : [];
 
-  return {
+  const result = {
     id: a.id,
     title: a.title,
     content: a.content,
@@ -161,6 +239,7 @@ function serializeFull(a) {
     visibility: a.visibility,
     locked: false,
     pinned: Boolean(a.pinned),
+    important: Boolean(a.important),
     hasImage: Boolean(a.image),
     imageUrl: a.image ? `/api/announcements/${encodeURIComponent(a.id)}/image` : null,
     imageName: a.image?.originalName || null,
@@ -170,6 +249,19 @@ function serializeFull(a) {
     createdAt: a.createdAt,
     updatedAt: a.updatedAt,
   };
+
+  if (opts.ackMap instanceof Map) {
+    const ack = opts.ackMap.get(a.id) || null;
+    result.acknowledged = Boolean(ack);
+    result.acknowledgedAt = ack?.acknowledgedAt || null;
+  }
+
+  if (opts.adminStats) {
+    result.acknowledgedCount = opts.adminStats.acknowledgedCount;
+    result.totalResidentsCount = opts.adminStats.totalResidentsCount;
+  }
+
+  return result;
 }
 
 // Strict redaction: never leak real title, content, or file names/URLs to unauthenticated visitors
@@ -183,6 +275,7 @@ function serializeLockedStub(a) {
     visibility: 'members_only',
     locked: true,
     pinned: Boolean(a.pinned),
+    important: Boolean(a.important),
     hasImage: Boolean(a.image),
     imageUrl: null,
     imageName: null,
@@ -220,24 +313,32 @@ publicAnnouncementsRouter.get('/', (req, res) => {
   const isAuthenticated = Boolean(user);
   const store = loadStore();
   const sorted = sortAnnouncements(store.announcements || []);
+  const ackMap = isAuthenticated ? buildUserAckMap(store, user.id) : null;
 
   const announcements = sorted.map((a) =>
     a.visibility === 'members_only' && !isAuthenticated
       ? serializeLockedStub(a)
-      : serializeFull(a)
+      : serializeFull(a, ackMap ? { ackMap } : {})
   );
 
   const counts = {
     total: sorted.length,
     public: sorted.filter((a) => a.visibility === 'public').length,
     membersOnly: sorted.filter((a) => a.visibility === 'members_only').length,
+    important: sorted.filter((a) => Boolean(a.important)).length,
   };
+
+  const unacknowledgedImportantCount =
+    user?.role === 'mieszkaniec' && ackMap
+      ? sorted.filter((a) => Boolean(a.important) && !ackMap.has(a.id)).length
+      : 0;
 
   return res.json({
     authenticated: isAuthenticated,
     userRole: user?.role || null,
     announcements,
     counts,
+    unacknowledgedImportantCount,
   });
 });
 
@@ -308,6 +409,131 @@ publicAnnouncementsRouter.get('/:id/attachments/:attId', (req, res) => {
   return res.sendFile(filePath);
 });
 
+publicAnnouncementsRouter.get('/:id', (req, res) => {
+  const user = getAuthenticatedUser(req);
+  const isAuthenticated = Boolean(user);
+  const store = loadStore();
+  const entry = (store.announcements || []).find((a) => a.id === req.params.id);
+  if (!entry) {
+    return res.status(404).json({ error: 'Nie znaleziono ogłoszenia.' });
+  }
+  if (entry.visibility === 'members_only' && !isAuthenticated) {
+    return res.json({
+      authenticated: false,
+      announcement: serializeLockedStub(entry),
+    });
+  }
+  const ackMap = isAuthenticated ? buildUserAckMap(store, user.id) : null;
+  return res.json({
+    authenticated: isAuthenticated,
+    announcement: serializeFull(entry, ackMap ? { ackMap } : {}),
+  });
+});
+
+// ============================================================================
+// RESIDENT ANNOUNCEMENTS ROUTER (/api/resident/announcements)
+// Important announcements banner & per-user acknowledgement
+// ============================================================================
+export const residentAnnouncementsRouter = Router();
+residentAnnouncementsRouter.use(requireAuth, requireRole('mieszkaniec'));
+
+function buildResidentImportantPayload(store, userId) {
+  const ackMap = buildUserAckMap(store, userId);
+  const importantAll = sortAnnouncements(
+    (store.announcements || []).filter((a) => Boolean(a.important))
+  );
+  const pending = [];
+  const acknowledged = [];
+
+  for (const a of importantAll) {
+    const serialized = serializeFull(a, { ackMap });
+    if (serialized.acknowledged) {
+      acknowledged.push(serialized);
+    } else {
+      pending.push(serialized);
+    }
+  }
+
+  return {
+    pendingCount: pending.length,
+    acknowledgedCount: acknowledged.length,
+    totalImportantCount: importantAll.length,
+    pending,
+    acknowledged,
+  };
+}
+
+residentAnnouncementsRouter.get('/important', (req, res) => {
+  const store = loadStore();
+  return res.json(buildResidentImportantPayload(store, req.user.id));
+});
+
+residentAnnouncementsRouter.post('/:id/acknowledge', (req, res) => {
+  const store = loadStore();
+  const entry = (store.announcements || []).find((a) => a.id === req.params.id);
+  if (!entry) {
+    return res.status(404).json({ error: 'Nie znaleziono ogłoszenia.' });
+  }
+  if (!entry.important) {
+    return res.status(400).json({ error: 'To ogłoszenie nie wymaga potwierdzenia zapoznania.' });
+  }
+
+  if (!Array.isArray(store.announcementAcknowledgements)) {
+    store.announcementAcknowledgements = [];
+  }
+
+  const existing = store.announcementAcknowledgements.find(
+    (a) => a.announcementId === entry.id && a.userId === req.user.id
+  );
+  const nowIso = new Date().toISOString();
+  let dirty = false;
+  let ackRecord = existing;
+
+  if (!existing) {
+    ackRecord = {
+      id: `aack-${crypto.randomUUID().slice(0, 8)}`,
+      announcementId: entry.id,
+      userId: req.user.id,
+      acknowledgedAt: nowIso,
+    };
+    store.announcementAcknowledgements.push(ackRecord);
+    dirty = true;
+  }
+
+  // Mark matching resident notifications for this important announcement as read
+  for (const n of store.residentNotifications || []) {
+    if (
+      n.userId === req.user.id &&
+      n.type === 'important_announcement' &&
+      n.relatedId === entry.id &&
+      !n.read
+    ) {
+      n.read = true;
+      dirty = true;
+    }
+  }
+
+  if (dirty) {
+    saveStore(store);
+  }
+
+  const updated = buildResidentImportantPayload(store, req.user.id);
+  const unreadNotificationsCount = (store.residentNotifications || []).filter(
+    (n) => n.userId === req.user.id && !n.read
+  ).length;
+
+  return res.json({
+    ok: true,
+    announcementId: entry.id,
+    acknowledged: true,
+    acknowledgedAt: ackRecord.acknowledgedAt,
+    alreadyAcknowledged: Boolean(existing),
+    pendingCount: updated.pendingCount,
+    pending: updated.pending,
+    unreadNotificationsCount,
+  });
+});
+
 // Admin/Manager router: /api/admin/announcements (already behind requireAuth + requireRole('admin', 'zarzadca'))
 export const adminAnnouncementsRouter = Router();
 
@@ -319,10 +545,60 @@ adminAnnouncementsRouter.get('/', (_req, res) => {
     public: sorted.filter((a) => a.visibility === 'public').length,
     membersOnly: sorted.filter((a) => a.visibility === 'members_only').length,
     pinned: sorted.filter((a) => a.pinned).length,
+    important: sorted.filter((a) => Boolean(a.important)).length,
   };
   return res.json({
-    announcements: sorted.map(serializeFull),
+    announcements: sorted.map((a) =>
+      serializeFull(a, { adminStats: buildAdminAckStats(store, a.id) })
+    ),
     counts,
+  });
+});
+
+adminAnnouncementsRouter.get('/:id/acknowledgements', (req, res) => {
+  const store = loadStore();
+  const entry = (store.announcements || []).find((a) => a.id === req.params.id);
+  if (!entry) {
+    return res.status(404).json({ error: 'Nie znaleziono ogłoszenia.' });
+  }
+
+  const residents = getVerifiedResidents(store);
+  const ackByUser = new Map();
+  for (const ack of store.announcementAcknowledgements || []) {
+    if (ack.announcementId === entry.id) {
+      ackByUser.set(ack.userId, ack);
+    }
+  }
+
+  const acknowledged = [];
+  const pending = [];
+
+  for (const u of residents) {
+    const apartments = getUserApartments(store, u.id).map((a) => a.number);
+    const ack = ackByUser.get(u.id) || null;
+    const row = {
+      userId: u.id,
+      fullName: u.fullName || u.username || u.email || 'Mieszkaniec',
+      email: u.email || null,
+      apartments,
+    };
+    if (ack) {
+      acknowledged.push({ ...row, acknowledgedAt: ack.acknowledgedAt });
+    } else {
+      pending.push(row);
+    }
+  }
+
+  acknowledged.sort((a, b) => new Date(b.acknowledgedAt).getTime() - new Date(a.acknowledgedAt).getTime());
+
+  return res.json({
+    announcementId: entry.id,
+    title: entry.title,
+    important: Boolean(entry.important),
+    acknowledgedCount: acknowledged.length,
+    totalResidentsCount: residents.length,
+    acknowledged,
+    pending,
   });
 });
 
@@ -332,6 +608,7 @@ adminAnnouncementsRouter.post('/', parseMultipartIfNeeded, (req, res) => {
   const category = String(req.body?.category || 'ogloszenie').trim().toLowerCase();
   const visibility = String(req.body?.visibility || 'public').trim().toLowerCase();
   const pinned = parseBool(req.body?.pinned);
+  const important = parseBool(req.body?.important);
 
   if (title.length < 3 || title.length > 160) {
     cleanupReqFiles(req);
@@ -366,6 +643,7 @@ adminAnnouncementsRouter.post('/', parseMultipartIfNeeded, (req, res) => {
     category,
     visibility,
     pinned,
+    important,
     image: uploadedImage
       ? {
           id: `img-${crypto.randomUUID().slice(0, 8)}`,
@@ -392,9 +670,22 @@ adminAnnouncementsRouter.post('/', parseMultipartIfNeeded, (req, res) => {
   const store = loadStore();
   if (!Array.isArray(store.announcements)) store.announcements = [];
   store.announcements.unshift(entry);
+
+  const pushes = entry.important ? notifyResidentsOfImportantAnnouncement(store, entry) : [];
   saveStore(store);
 
-  return res.status(201).json({ announcement: serializeFull(entry) });
+  const serializedForPush = serializeFull(entry);
+  for (const p of pushes) {
+    broadcastToResident(p.userId, {
+      notification: p.notification,
+      unreadCount: p.unreadCount,
+      importantAnnouncement: serializedForPush,
+    });
+  }
+
+  return res.status(201).json({
+    announcement: serializeFull(entry, { adminStats: buildAdminAckStats(store, entry.id) }),
+  });
 });
 
 adminAnnouncementsRouter.patch('/:id', parseMultipartIfNeeded, (req, res) => {
@@ -437,8 +728,18 @@ adminAnnouncementsRouter.patch('/:id', parseMultipartIfNeeded, (req, res) => {
     }
     entry.visibility = visibility;
   }
+  const wasImportant = Boolean(entry.important);
   if (req.body?.pinned !== undefined) {
     entry.pinned = parseBool(req.body.pinned);
+  }
+  if (req.body?.important !== undefined) {
+    entry.important = parseBool(req.body.important);
+  }
+  const resetAcknowledgements = parseBool(req.body?.resetAcknowledgements);
+  if (resetAcknowledgements && Array.isArray(store.announcementAcknowledgements)) {
+    store.announcementAcknowledgements = store.announcementAcknowledgements.filter(
+      (a) => a.announcementId !== entry.id
+    );
   }
 
   const removeImage = parseBool(req.body?.removeImage);
@@ -503,9 +804,34 @@ adminAnnouncementsRouter.patch('/:id', parseMultipartIfNeeded, (req, res) => {
   }
 
   entry.updatedAt = new Date().toISOString();
+
+  let pushes = [];
+  if (entry.important && (!wasImportant || resetAcknowledgements)) {
+    pushes = notifyResidentsOfImportantAnnouncement(store, entry);
+  } else if (!entry.important && wasImportant && Array.isArray(store.residentNotifications)) {
+    for (const n of store.residentNotifications) {
+      if (n.type === 'important_announcement' && n.relatedId === entry.id) {
+        n.read = true;
+      }
+    }
+  }
+
   saveStore(store);
 
-  return res.json({ announcement: serializeFull(entry) });
+  if (pushes.length > 0) {
+    const serializedForPush = serializeFull(entry);
+    for (const p of pushes) {
+      broadcastToResident(p.userId, {
+        notification: p.notification,
+        unreadCount: p.unreadCount,
+        importantAnnouncement: serializedForPush,
+      });
+    }
+  }
+
+  return res.json({
+    announcement: serializeFull(entry, { adminStats: buildAdminAckStats(store, entry.id) }),
+  });
 });
 
 adminAnnouncementsRouter.delete('/:id', (req, res) => {
@@ -518,6 +844,16 @@ adminAnnouncementsRouter.delete('/:id', (req, res) => {
   if (removed.image?.storedName) removeStoredFile(removed.image.storedName);
   for (const att of removed.attachments || []) {
     removeStoredFile(att.storedName);
+  }
+  if (Array.isArray(store.announcementAcknowledgements)) {
+    store.announcementAcknowledgements = store.announcementAcknowledgements.filter(
+      (a) => a.announcementId !== removed.id
+    );
+  }
+  if (Array.isArray(store.residentNotifications)) {
+    store.residentNotifications = store.residentNotifications.filter(
+      (n) => !(n.type === 'important_announcement' && n.relatedId === removed.id)
+    );
   }
   saveStore(store);
   return res.json({ ok: true, id: removed.id });

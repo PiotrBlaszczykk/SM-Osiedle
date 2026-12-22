@@ -172,6 +172,7 @@ function renderNews() {
           <div class="news__meta">
             <time datetime="${escapeHtml(item.createdAt)}">${formatDate(item.createdAt)}</time>
             <span class="news__tag news__tag--cat">${escapeHtml(item.categoryLabel || 'Dokument')}</span>
+            ${item.important ? '<span class="news__tag news__tag--important">Ważne</span>' : ''}
             ${item.pinned ? '<span class="news__tag news__tag--pin">Przypięte</span>' : ''}
             <span class="news__tag news__tag--locked">Tylko dla zalogowanych</span>
           </div>
@@ -214,6 +215,7 @@ function renderNews() {
         <div class="news__meta">
           <time datetime="${escapeHtml(item.createdAt)}">${formatDate(item.createdAt)}</time>
           <span class="news__tag news__tag--cat">${escapeHtml(item.categoryLabel || 'Ogłoszenie')}</span>
+          ${item.important ? '<span class="news__tag news__tag--important">Ważne</span>' : ''}
           ${item.pinned ? '<span class="news__tag news__tag--pin">Przypięte</span>' : ''}
           ${item.visibility === 'members_only' ? '<span class="news__tag news__tag--locked">Dla zalogowanych</span>' : ''}
         </div>

@@ -44,12 +44,17 @@ function formatBytes(bytes) {
 }
 
 export function renderResidentAnnouncements(container, ctx) {
-  const { announcements = [], filter = 'all', onFilterChange } = ctx;
+  const { announcements = [], filter = 'all', onFilterChange, onOpenImportant } = ctx;
   const countAll = announcements.length;
   const countPublic = announcements.filter((a) => a.visibility === 'public').length;
   const countMembers = announcements.filter((a) => a.visibility === 'members_only').length;
+  const countImportant = announcements.filter((a) => a.important).length;
   const visible =
-    filter === 'all' ? announcements : announcements.filter((a) => a.visibility === filter);
+    filter === 'all'
+      ? announcements
+      : filter === 'important'
+        ? announcements.filter((a) => a.important)
+        : announcements.filter((a) => a.visibility === filter);
 
   container.innerHTML = `
     <div class="stack-lg" style="gap:16px;">
@@ -65,6 +70,9 @@ export function renderResidentAnnouncements(container, ctx) {
         <div class="filter-tabs" role="tablist" style="margin-bottom:0;">
           <button type="button" class="filter-tab ${filter === 'all' ? 'is-active' : ''}" data-res-ann-filter="all">
             <span>Wszystkie</span><span class="sidenav__pill" style="margin-left:0;">${countAll}</span>
+          </button>
+          <button type="button" class="filter-tab ${filter === 'important' ? 'is-active' : ''}" data-res-ann-filter="important">
+            <span>Ważne</span><span class="sidenav__pill" style="margin-left:0;">${countImportant}</span>
           </button>
           <button type="button" class="filter-tab ${filter === 'public' ? 'is-active' : ''}" data-res-ann-filter="public">
             <span>Publiczne</span><span class="sidenav__pill" style="margin-left:0;">${countPublic}</span>
@@ -82,7 +90,7 @@ export function renderResidentAnnouncements(container, ctx) {
               ${visible
                 .map(
                   (a) => `
-                <article class="card ann-admin-card ${a.pinned ? 'is-pinned' : ''}">
+                <article class="card ann-admin-card ${a.pinned ? 'is-pinned' : ''} ${a.important ? 'is-important' : ''}">
                   ${
                     a.imageUrl
                       ? `<a href="${escapeHtml(a.imageUrl)}" target="_blank" rel="noopener" title="Otwórz zdjęcie w pełnym rozmiarze">
@@ -92,6 +100,7 @@ export function renderResidentAnnouncements(container, ctx) {
                   }
                   <div class="ann-admin-body">
                     <div class="ticket-card__badges">
+                      ${a.important ? '<span class="badge badge--important">Ważne</span>' : ''}
                       <span class="badge ${a.visibility === 'members_only' ? 'badge--warn' : 'badge--positive'}">
                         ${a.visibility === 'members_only' ? 'Uchwała / dla zalogowanych' : 'Publiczne'}
                       </span>
@@ -112,7 +121,16 @@ export function renderResidentAnnouncements(container, ctx) {
                           </div>`
                         : ''
                     }
-                    <div style="font-size:0.78rem;color:var(--text-dim);margin-top:4px;">Opublikował: ${escapeHtml(a.authorName || 'Zarząd Spółdzielni')}</div>
+                    <div class="ann-admin-actions">
+                      <span style="font-size:0.78rem;color:var(--text-dim);">Opublikował: ${escapeHtml(a.authorName || 'Zarząd Spółdzielni')}</span>
+                      ${
+                        a.important
+                          ? a.acknowledged
+                            ? `<span class="badge badge--positive">✓ Zapoznano się${a.acknowledgedAt ? ` · ${formatDateTime(a.acknowledgedAt)}` : ''}</span>`
+                            : `<button type="button" class="btn important-banner__cta btn--xs" data-res-ann-ack-open="${escapeHtml(a.id)}">Wyświetl i potwierdź zapoznanie</button>`
+                          : ''
+                      }
+                    </div>
                   </div>
                 </article>`
                 )
@@ -124,6 +142,13 @@ export function renderResidentAnnouncements(container, ctx) {
 
   container.querySelectorAll('[data-res-ann-filter]').forEach((btn) => {
     btn.addEventListener('click', () => onFilterChange?.(btn.dataset.resAnnFilter));
+  });
+
+  container.querySelectorAll('[data-res-ann-ack-open]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const ann = announcements.find((a) => a.id === btn.dataset.resAnnAckOpen);
+      if (ann) onOpenImportant?.(ann);
+    });
   });
 }
 

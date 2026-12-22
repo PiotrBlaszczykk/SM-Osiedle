@@ -6,6 +6,11 @@ import { computeRemainingMs, formatCountdown } from '../admin/annualHelpers.js';
 import { escapeHtml } from '../admin/calc.js';
 import { createDevOutboxController } from '../admin/devOutbox.js';
 import { renderAnnualBannerHtml } from './annualReadingsSection.js';
+import {
+  closeImportantAnnouncementModal,
+  openImportantAnnouncementModal,
+  renderImportantBannerHtml,
+} from './importantBanner.js';
 import { formatDateTime } from '../admin/calc.js';
 import { connectResidentNotificationStream, residentApi, setUnauthorizedHandler } from './api.js';
 import { renderResidentAnnouncements, renderResidentMessages, renderResidentTickets } from './views/extras.js';
@@ -36,6 +41,7 @@ const state = {
   waterData: null,
   activeTab: readInitialTab(),
   announcements: [],
+  importantPending: [],
   announcementsFilter: 'all',
   tickets: [],
   messages: [],
@@ -113,7 +119,7 @@ function startCountdownTicker() {
 }
 
 function handleResLiveNotification(payload) {
-  const { notification, unreadCount, message, ticket } = payload || {};
+  const { notification, unreadCount, message, ticket, importantAnnouncement } = payload || {};
   if (!notification || seenResNotifIds.has(notification.id)) return;
   seenResNotifIds.add(notification.id);
 
@@ -133,12 +139,82 @@ function handleResLiveNotification(payload) {
     if (idx !== -1) state.tickets[idx] = ticket;
     else state.tickets = [ticket, ...state.tickets];
   }
+  if (importantAnnouncement && importantAnnouncement.id) {
+    const annWithStatus = {
+      ...importantAnnouncement,
+      important: true,
+      acknowledged: false,
+      acknowledgedAt: null,
+    };
+    const annIdx = state.announcements.findIndex((a) => a.id === annWithStatus.id);
+    if (annIdx !== -1) {
+      state.announcements = state.announcements.map((a, i) => (i === annIdx ? annWithStatus : a));
+    } else {
+      state.announcements = [annWithStatus, ...state.announcements];
+    }
+    state.importantPending = [
+      annWithStatus,
+      ...state.importantPending.filter((a) => a.id !== annWithStatus.id),
+    ];
+  }
 
   renderShell();
   showToast({
     title: notification.title || 'Nowe powiadomienie',
     message: notification.message || '',
     variant: notification.type === 'dm_new' ? 'positive' : 'info',
+  });
+}
+
+async function handleAcknowledgeImportant(announcementId) {
+  const res = await residentApi.acknowledgeAnnouncement(announcementId);
+  const ackAt = res?.acknowledgedAt || new Date().toISOString();
+
+  state.importantPending = Array.isArray(res?.pending)
+    ? res.pending
+    : state.importantPending.filter((a) => a.id !== announcementId);
+
+  state.announcements = state.announcements.map((a) =>
+    a.id === announcementId ? { ...a, acknowledged: true, acknowledgedAt: ackAt } : a
+  );
+
+  state.notifications = state.notifications.map((n) =>
+    n.type === 'important_announcement' && n.relatedId === announcementId ? { ...n, read: true } : n
+  );
+  if (typeof res?.unreadNotificationsCount === 'number') {
+    state.unreadNotifications = res.unreadNotificationsCount;
+  } else {
+    state.unreadNotifications = state.notifications.filter((n) => !n.read).length;
+  }
+
+  renderShell();
+  showToast({
+    title: 'Potwierdzono zapoznanie się z ogłoszeniem',
+    message:
+      state.importantPending.length > 0
+        ? `Pozostało do potwierdzenia: ${state.importantPending.length}.`
+        : 'Pasek powiadomienia został ukryty. Ogłoszenie pozostaje dostępne na tablicy.',
+    variant: 'positive',
+  });
+  return res;
+}
+
+function openImportantModalFor(annOrId) {
+  const ann =
+    typeof annOrId === 'string'
+      ? state.importantPending.find((a) => a.id === annOrId) ||
+        state.announcements.find((a) => a.id === annOrId) ||
+        null
+      : annOrId || state.importantPending[0] || null;
+  if (!ann) {
+    navigateRes('ogloszenia');
+    return;
+  }
+  openImportantAnnouncementModal({
+    announcement: ann,
+    pendingList: state.importantPending,
+    onAcknowledge: handleAcknowledgeImportant,
+    onGoToBoard: () => navigateRes('ogloszenia'),
   });
 }
 
@@ -212,7 +288,9 @@ setUnauthorizedHandler(() => {
   state.annualData = null;
   state.annualDrafts = {};
   state.waterData = null;
+  state.importantPending = [];
   if (annualModalRoot) annualModalRoot.innerHTML = '';
+  closeImportantAnnouncementModal();
   syncDevDateWidgetVisibility();
   renderAuthGate();
 });
@@ -308,6 +386,7 @@ function renderShell() {
       ? `Lokale: ${apartments.map((a) => a.number).join(', ')}`
       : `${apt.address} · Blok ${apt.block}`;
 
+  const importantBannerHtml = renderImportantBannerHtml(state.importantPending);
   const bannerHtml = renderAnnualBannerHtml({
     annualData: state.annualData,
     selectedApartmentNumber: apt?.number,
@@ -316,6 +395,7 @@ function renderShell() {
 
   appEl.innerHTML = `
     <div class="resident-shell">
+      ${importantBannerHtml}
       ${bannerHtml}
 
       <header class="topbar">
@@ -394,7 +474,9 @@ function renderShell() {
                                 ${
                                   n.type === 'dm_new'
                                     ? `<button type="button" class="btn btn--ghost btn--xs" data-res-notif-open="wiadomosci" data-res-notif-id="${escapeHtml(n.id)}">Otwórz wiadomość</button>`
-                                    : `<button type="button" class="btn btn--ghost btn--xs" data-res-notif-open="zgloszenia" data-res-notif-id="${escapeHtml(n.id)}">Zobacz</button>`
+                                    : n.type === 'important_announcement'
+                                      ? `<button type="button" class="btn btn--ghost btn--xs" data-res-notif-ann-id="${escapeHtml(n.relatedId || '')}" data-res-notif-id="${escapeHtml(n.id)}">Wyświetl ogłoszenie</button>`
+                                      : `<button type="button" class="btn btn--ghost btn--xs" data-res-notif-open="zgloszenia" data-res-notif-id="${escapeHtml(n.id)}">Zobacz</button>`
                                 }
                               </div>
                             </div>
@@ -417,7 +499,13 @@ function renderShell() {
         <button type="button" class="res-tab ${state.activeTab === 'pulpit' ? 'is-active' : ''}" data-res-tab="pulpit">Pulpit i opłaty</button>
         <button type="button" class="res-tab ${state.activeTab === 'ogloszenia' ? 'is-active' : ''}" data-res-tab="ogloszenia">
           Ogłoszenia i uchwały
-          ${state.announcements.filter((a) => a.visibility === 'members_only').length > 0 ? `<span class="sidenav__pill" style="margin-left:4px;">${state.announcements.filter((a) => a.visibility === 'members_only').length}</span>` : ''}
+          ${
+            state.importantPending.length > 0
+              ? `<span class="sidenav__pill sidenav__pill--important" style="margin-left:4px;" title="Ważne ogłoszenia do potwierdzenia">${state.importantPending.length}</span>`
+              : state.announcements.filter((a) => a.visibility === 'members_only').length > 0
+                ? `<span class="sidenav__pill" style="margin-left:4px;">${state.announcements.filter((a) => a.visibility === 'members_only').length}</span>`
+                : ''
+          }
         </button>
         <button type="button" class="res-tab ${state.activeTab === 'zgloszenia' ? 'is-active' : ''}" data-res-tab="zgloszenia">
           Zgłoszenia
@@ -432,6 +520,21 @@ function renderShell() {
       <main id="resident-main" class="resident-main"></main>
     </div>
   `;
+
+  appEl.querySelectorAll('[data-important-banner-open]').forEach((el) => {
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openImportantModalFor(el.dataset.importantBannerOpen);
+    });
+    if (el.getAttribute('role') === 'button') {
+      el.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          openImportantModalFor(el.dataset.importantBannerOpen);
+        }
+      });
+    }
+  });
 
   appEl.querySelector('#annual-banner-scroll-btn')?.addEventListener('click', (e) => {
     const targetAptId = e.currentTarget.dataset.targetAptId;
@@ -469,6 +572,22 @@ function renderShell() {
     renderShell();
   });
 
+  appEl.querySelectorAll('[data-res-notif-ann-id]').forEach((btn) => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const nid = btn.dataset.resNotifId;
+      const annId = btn.dataset.resNotifAnnId;
+      state.notifOpen = false;
+      if (nid) {
+        await residentApi.markNotificationRead(nid).catch(() => {});
+        state.notifications = state.notifications.map((n) => (n.id === nid ? { ...n, read: true } : n));
+        state.unreadNotifications = state.notifications.filter((n) => !n.read).length;
+      }
+      renderShell();
+      openImportantModalFor(annId);
+    });
+  });
+
   appEl.querySelectorAll('[data-res-notif-open]').forEach((btn) => {
     btn.addEventListener('click', async (e) => {
       e.stopPropagation();
@@ -495,6 +614,7 @@ function renderShell() {
     state.annualDrafts = {};
     state.waterData = null;
     state.announcements = [];
+    state.importantPending = [];
     state.tickets = [];
     state.messages = [];
     state.notifications = [];
@@ -507,6 +627,7 @@ function renderShell() {
     state.dmDecryptedCache = {};
     state.dmSafetyPairIds = {};
     if (annualModalRoot) annualModalRoot.innerHTML = '';
+    closeImportantAnnouncementModal();
     devDateWidget.close();
     syncDevDateWidgetVisibility();
     renderAuthGate();
@@ -521,6 +642,7 @@ function renderShell() {
         state.announcementsFilter = f;
         renderShell();
       },
+      onOpenImportant: (ann) => openImportantModalFor(ann),
     });
   } else if (state.activeTab === 'zgloszenia') {
     renderResidentTickets(mainEl, {
@@ -609,11 +731,12 @@ async function initSession() {
     return;
   }
   try {
-    const [residentData, annualData, waterData, annRes, tktRes, msgRes, ntfRes] = await Promise.all([
+    const [residentData, annualData, waterData, annRes, impRes, tktRes, msgRes, ntfRes] = await Promise.all([
       residentApi.getResidentMe(),
       residentApi.getAnnualReadings().catch(() => null),
       residentApi.getWater().catch(() => null),
       residentApi.getAnnouncements().catch(() => null),
+      residentApi.getImportantAnnouncements().catch(() => null),
       residentApi.getTickets().catch(() => null),
       residentApi.getMessages().catch(() => null),
       residentApi.getNotifications().catch(() => null),
@@ -623,6 +746,9 @@ async function initSession() {
     state.annualData = annualData;
     state.waterData = waterData;
     state.announcements = annRes?.announcements || [];
+    state.importantPending = Array.isArray(impRes?.pending)
+      ? impRes.pending
+      : state.announcements.filter((a) => a.important && !a.acknowledged);
     state.tickets = tktRes?.tickets || [];
     state.messages = msgRes?.messages || [];
     state.unreadMessages = msgRes?.unreadCount || 0;

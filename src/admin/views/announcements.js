@@ -24,13 +24,21 @@ export function renderAnnouncements(container, ctx) {
     public: items.filter((a) => a.visibility === 'public').length,
     membersOnly: items.filter((a) => a.visibility === 'members_only').length,
     pinned: items.filter((a) => a.pinned).length,
+    important: items.filter((a) => a.important).length,
   };
+  const importantCount = typeof counts.important === 'number'
+    ? counts.important
+    : items.filter((a) => a.important).length;
   const filter = state.announcementsFilter || 'all';
   const editing = state.editingAnnouncement || null;
   const formOpen = Boolean(state.announcementFormOpen || editing);
 
   const visibleItems =
-    filter === 'all' ? items : items.filter((a) => a.visibility === filter);
+    filter === 'all'
+      ? items
+      : filter === 'important'
+        ? items.filter((a) => a.important)
+        : items.filter((a) => a.visibility === filter);
 
   container.innerHTML = `
     <div class="page-head">
@@ -47,7 +55,7 @@ export function renderAnnouncements(container, ctx) {
       </div>
     </div>
 
-    <div class="kpi-grid" style="margin-bottom:18px;">
+    <div class="kpi-grid" style="margin-bottom:18px;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));">
       <div class="kpi-card">
         <div class="kpi-card__label">Wszystkie wpisy</div>
         <div class="kpi-card__value num">${counts.total}</div>
@@ -59,6 +67,10 @@ export function renderAnnouncements(container, ctx) {
       <div class="kpi-card">
         <div class="kpi-card__label">Tylko dla zalogowanych</div>
         <div class="kpi-card__value num">${counts.membersOnly}</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-card__label">Ważne (pasek w panelu)</div>
+        <div class="kpi-card__value num" style="color:#7dd3fc;">${importantCount}</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-card__label">Przypięte na górze</div>
@@ -155,10 +167,29 @@ export function renderAnnouncements(container, ctx) {
                 </div>
               </div>
 
-              <label style="display:inline-flex;align-items:center;gap:8px;font-size:0.9rem;cursor:pointer;color:#eef1f6;">
-                <input type="checkbox" name="pinned" ${editing?.pinned ? 'checked' : ''} />
-                Przypnij to ogłoszenie na samej górze tablicy
-              </label>
+              <div class="ann-flags-stack">
+                <label class="ann-important-toggle ${editing?.important ? 'is-checked' : ''}">
+                  <input type="checkbox" id="ann-important-cb" name="important" ${editing?.important ? 'checked' : ''} />
+                  <div>
+                    <strong>Ważne ogłoszenie — wyświetl pasek u góry w Panelu Mieszkańca</strong>
+                    <span>Po zalogowaniu mieszkaniec zobaczy niebieski pasek, otworzy treść ogłoszenia lub uchwały w okienku i potwierdzi zapoznanie. Dopiero wtedy pasek zniknie.</span>
+                  </div>
+                </label>
+
+                ${
+                  editing?.important
+                    ? `<label style="display:inline-flex;align-items:center;gap:8px;font-size:0.86rem;cursor:pointer;color:var(--text-muted);margin-left:4px;">
+                        <input type="checkbox" name="resetAcknowledgements" />
+                        Wymuś ponowne potwierdzenie przez mieszkańców (po istotnej zmianie treści)
+                      </label>`
+                    : ''
+                }
+
+                <label style="display:inline-flex;align-items:center;gap:8px;font-size:0.9rem;cursor:pointer;color:#eef1f6;">
+                  <input type="checkbox" name="pinned" ${editing?.pinned ? 'checked' : ''} />
+                  Przypnij to ogłoszenie na samej górze tablicy
+                </label>
+              </div>
 
               <div class="action-group">
                 <button type="submit" id="ann-submit-btn" class="btn btn--silver">
@@ -175,6 +206,9 @@ export function renderAnnouncements(container, ctx) {
       <button type="button" class="filter-tab ${filter === 'all' ? 'is-active' : ''}" data-ann-filter="all">
         <span>Wszystkie</span><span class="sidenav__pill" style="margin-left:0;">${counts.total}</span>
       </button>
+      <button type="button" class="filter-tab ${filter === 'important' ? 'is-active' : ''}" data-ann-filter="important">
+        <span>Ważne</span><span class="sidenav__pill" style="margin-left:0;">${importantCount}</span>
+      </button>
       <button type="button" class="filter-tab ${filter === 'public' ? 'is-active' : ''}" data-ann-filter="public">
         <span>Publiczne</span><span class="sidenav__pill" style="margin-left:0;">${counts.public}</span>
       </button>
@@ -190,7 +224,7 @@ export function renderAnnouncements(container, ctx) {
             ${visibleItems
               .map(
                 (a) => `
-              <article class="card ann-admin-card ${a.pinned ? 'is-pinned' : ''}">
+              <article class="card ann-admin-card ${a.pinned ? 'is-pinned' : ''} ${a.important ? 'is-important' : ''}">
                 ${
                   a.imageUrl
                     ? `<img class="ann-admin-thumb" src="${escapeHtml(a.imageUrl)}" alt="${escapeHtml(a.title)}" loading="lazy" />`
@@ -198,6 +232,7 @@ export function renderAnnouncements(container, ctx) {
                 }
                 <div class="ann-admin-body">
                   <div class="ticket-card__badges">
+                    ${a.important ? '<span class="badge badge--important">Ważne · pasek</span>' : ''}
                     <span class="badge ${a.visibility === 'members_only' ? 'badge--warn' : 'badge--positive'}">
                       ${a.visibility === 'members_only' ? 'Tylko dla zalogowanych' : 'Publiczne'}
                     </span>
@@ -219,8 +254,18 @@ export function renderAnnouncements(container, ctx) {
                       : ''
                   }
                   <div class="ann-admin-actions">
-                    <span style="font-size:0.78rem;color:var(--text-dim);">Autor: ${escapeHtml(a.authorName || 'Zarząd')}</span>
+                    <div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;">
+                      <span style="font-size:0.78rem;color:var(--text-dim);">Autor: ${escapeHtml(a.authorName || 'Zarząd')}</span>
+                      ${
+                        a.important
+                          ? `<button type="button" class="btn btn--ghost btn--xs ann-ack-stat-btn" data-ann-acks="${escapeHtml(a.id)}">
+                              Zapoznało się: <strong class="num">${a.acknowledgedCount ?? 0} / ${a.totalResidentsCount ?? 0}</strong>
+                            </button>`
+                          : ''
+                      }
+                    </div>
                     <div class="action-group">
+                      <button type="button" class="btn btn--ghost btn--xs" data-ann-important="${escapeHtml(a.id)}">${a.important ? 'Zdejmij pasek' : 'Oznacz jako ważne'}</button>
                       <button type="button" class="btn btn--ghost btn--xs" data-ann-pin="${escapeHtml(a.id)}">${a.pinned ? 'Odepnij' : 'Przypnij'}</button>
                       <button type="button" class="btn btn--ghost btn--xs" data-ann-edit="${escapeHtml(a.id)}">Edytuj</button>
                       <button type="button" class="btn btn--danger btn--xs" data-ann-delete="${escapeHtml(a.id)}">Usuń</button>
@@ -232,6 +277,7 @@ export function renderAnnouncements(container, ctx) {
               .join('')}
           </div>`
     }
+    <div id="ann-ack-modal-host"></div>
   `;
 
   container.querySelector('#ann-toggle-form-btn')?.addEventListener('click', () => {
@@ -291,6 +337,10 @@ export function renderAnnouncements(container, ctx) {
     payload.append('category', String(fd.get('category') || 'ogloszenie'));
     payload.append('visibility', String(fd.get('visibility') || 'public'));
     payload.append('pinned', fd.get('pinned') === 'on' ? 'true' : 'false');
+    payload.append('important', fd.get('important') === 'on' ? 'true' : 'false');
+    if (fd.get('resetAcknowledgements') === 'on') {
+      payload.append('resetAcknowledgements', 'true');
+    }
 
     const imgFile = imgInput?.files?.[0];
     if (imgFile) payload.append('image', imgFile);
@@ -327,6 +377,131 @@ export function renderAnnouncements(container, ctx) {
       }
       submitBtn.disabled = false;
     }
+  });
+
+  const impCb = container.querySelector('#ann-important-cb');
+  impCb?.addEventListener('change', () => {
+    impCb.closest('.ann-important-toggle')?.classList.toggle('is-checked', impCb.checked);
+  });
+
+  container.querySelectorAll('[data-ann-important]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.dataset.annImportant;
+      const item = items.find((a) => a.id === id);
+      if (!item) return;
+      btn.disabled = true;
+      try {
+        const fd = new FormData();
+        fd.append('important', item.important ? 'false' : 'true');
+        await api.updateAnnouncement(id, fd);
+        await refreshData({ announcements: true });
+        showToast({
+          title: item.important ? 'Zdjęto pasek ważnego ogłoszenia' : 'Oznaczono jako ważne ogłoszenie',
+          message: item.important ? '' : 'Mieszkańcy zobaczą niebieski pasek po zalogowaniu.',
+          variant: 'positive',
+        });
+      } catch (err) {
+        showToast({ title: 'Błąd', message: err.message, variant: 'negative' });
+        btn.disabled = false;
+      }
+    });
+  });
+
+  const openAcknowledgementsModal = async (annId) => {
+    const host = container.querySelector('#ann-ack-modal-host');
+    if (!host) return;
+    host.innerHTML = `
+      <div class="modal-backdrop" id="ann-ack-backdrop" role="dialog" aria-modal="true" aria-label="Potwierdzenia zapoznania">
+        <div class="modal-dialog" style="width:min(620px,100%);">
+          <div class="modal-dialog__body" style="padding:36px;text-align:center;">
+            <span class="spinner" aria-hidden="true"></span>
+            <p style="margin:12px 0 0;color:var(--text-muted);">Ładowanie listy potwierdzeń…</p>
+          </div>
+        </div>
+      </div>
+    `;
+    try {
+      const data = await api.getAnnouncementAcknowledgements(annId);
+      const closeModal = () => {
+        host.innerHTML = '';
+        document.removeEventListener('keydown', onEsc);
+      };
+      const onEsc = (e) => {
+        if (e.key === 'Escape') closeModal();
+      };
+      document.addEventListener('keydown', onEsc);
+
+      host.innerHTML = `
+        <div class="modal-backdrop" id="ann-ack-backdrop" role="dialog" aria-modal="true" aria-labelledby="ann-ack-title">
+          <div class="modal-dialog" style="width:min(660px,100%);">
+            <div class="modal-dialog__head">
+              <div style="min-width:0;flex:1;">
+                <span class="badge badge--important">Potwierdzenia zapoznania</span>
+                <h2 id="ann-ack-title" class="modal-dialog__title" style="margin-top:8px;">${escapeHtml(data.title || 'Ogłoszenie')}</h2>
+                <p style="margin:4px 0 0;font-size:0.84rem;color:var(--text-muted);">
+                  Potwierdziło <strong style="color:#fff;" class="num">${data.acknowledgedCount}</strong> z <strong style="color:#fff;" class="num">${data.totalResidentsCount}</strong> zweryfikowanych kont mieszkańców.
+                </p>
+              </div>
+              <button type="button" class="icon-btn" id="ann-ack-close" aria-label="Zamknij">✕</button>
+            </div>
+            <div class="modal-dialog__body stack-lg" style="gap:16px;">
+              <div>
+                <h3 style="margin:0 0 8px;font-size:0.9rem;color:#6ee7b7;">Potwierdzili (${data.acknowledged.length})</h3>
+                ${
+                  data.acknowledged.length === 0
+                    ? '<p style="margin:0;font-size:0.84rem;color:var(--text-dim);">Jeszcze żaden mieszkaniec nie potwierdził zapoznania.</p>'
+                    : `<ul class="ann-ack-list">
+                        ${data.acknowledged
+                          .map(
+                            (r) => `<li class="ann-ack-row">
+                              <div>
+                                <strong style="color:#fff;">${escapeHtml(r.fullName)}</strong>
+                                ${r.apartments?.length ? `<span class="badge" style="margin-left:6px;">Lokal ${escapeHtml(r.apartments.join(', '))}</span>` : ''}
+                              </div>
+                              <span class="num" style="font-size:0.78rem;color:#6ee7b7;">✓ ${formatDateTime(r.acknowledgedAt)}</span>
+                            </li>`
+                          )
+                          .join('')}
+                      </ul>`
+                }
+              </div>
+
+              <div>
+                <h3 style="margin:0 0 8px;font-size:0.9rem;color:var(--text-muted);">Oczekują na potwierdzenie (${data.pending.length})</h3>
+                ${
+                  data.pending.length === 0
+                    ? '<p style="margin:0;font-size:0.84rem;color:#6ee7b7;">Wszyscy zweryfikowani mieszkańcy potwierdzili zapoznanie.</p>'
+                    : `<ul class="ann-ack-list">
+                        ${data.pending
+                          .map(
+                            (r) => `<li class="ann-ack-row">
+                              <div>
+                                <strong style="color:#e5e9f0;">${escapeHtml(r.fullName)}</strong>
+                                ${r.apartments?.length ? `<span class="badge" style="margin-left:6px;">Lokal ${escapeHtml(r.apartments.join(', '))}</span>` : ''}
+                              </div>
+                              <span style="font-size:0.78rem;color:var(--text-dim);">Niepotwierdzone</span>
+                            </li>`
+                          )
+                          .join('')}
+                      </ul>`
+                }
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+      host.querySelector('#ann-ack-close')?.addEventListener('click', closeModal);
+      host.querySelector('#ann-ack-backdrop')?.addEventListener('click', (e) => {
+        if (e.target.id === 'ann-ack-backdrop') closeModal();
+      });
+    } catch (err) {
+      host.innerHTML = '';
+      showToast({ title: 'Błąd pobierania potwierdzeń', message: err.message, variant: 'negative' });
+    }
+  };
+
+  container.querySelectorAll('[data-ann-acks]').forEach((btn) => {
+    btn.addEventListener('click', () => openAcknowledgementsModal(btn.dataset.annAcks));
   });
 
   container.querySelectorAll('[data-ann-pin]').forEach((btn) => {

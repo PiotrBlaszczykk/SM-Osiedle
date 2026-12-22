@@ -278,6 +278,8 @@ export const api = {
     request(`/api/admin/announcements/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     }),
+  getAnnouncementAcknowledgements: (id) =>
+    request(`/api/admin/announcements/${encodeURIComponent(id)}/acknowledgements`),
 
   // Private 1:1 messages with residents (E2EE RSA-OAEP + AES-256-GCM)
   getMessageKeys: () => request('/api/admin/messages/keys'),

@@ -113,8 +113,14 @@ export const residentApi = {
       skipAuthRedirect: true,
     }),
 
-  // Announcements board (unlocked when logged in)
+  // Announcements board (unlocked when logged in) & important acknowledgements
   getAnnouncements: () => request('/api/announcements'),
+  getImportantAnnouncements: () => request('/api/resident/announcements/important'),
+  acknowledgeAnnouncement: (id) =>
+    request(`/api/resident/announcements/${encodeURIComponent(id)}/acknowledge`, {
+      method: 'POST',
+      body: {},
+    }),
 
   // Resident tickets (real submissions)
   getTickets: () => request('/api/resident/tickets'),

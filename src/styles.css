@@ -1620,6 +1620,12 @@ html.reduced-motion [data-reveal] {
   background: rgba(255, 255, 255, 0.12);
 }
 
+.news__tag--important {
+  border-color: rgba(125, 211, 252, 0.48);
+  color: #bae6fd;
+  background: rgba(56, 189, 248, 0.16);
+}
+
 .news__tag--locked {
   border-color: rgba(235, 195, 110, 0.4);
   color: #f3d796;

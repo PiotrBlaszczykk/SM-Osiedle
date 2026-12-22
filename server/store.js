@@ -471,6 +471,7 @@ function createInitialStore() {
     ],
     waterAdvances: {},
     announcements: [],
+    announcementAcknowledgements: [],
     directMessages: [],
     residentNotifications: [],
   };
@@ -537,6 +538,17 @@ function migrateStore(store) {
   }
   if (!Array.isArray(store.announcements)) {
     store.announcements = [];
+    dirty = true;
+  } else {
+    for (const a of store.announcements) {
+      if (typeof a.important !== "boolean") {
+        a.important = false;
+        dirty = true;
+      }
+    }
+  }
+  if (!Array.isArray(store.announcementAcknowledgements)) {
+    store.announcementAcknowledgements = [];
     dirty = true;
   }
   if (!Array.isArray(store.directMessages)) {

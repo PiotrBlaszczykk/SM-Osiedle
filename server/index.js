@@ -13,7 +13,11 @@ import authRoutes from './routes/auth.js';
 import usersRoutes from './routes/users.js';
 import invitationsRoutes from './routes/invitations.js';
 import ticketsRoutes, { residentTicketsRouter } from './routes/tickets.js';
-import { adminAnnouncementsRouter, publicAnnouncementsRouter } from './routes/announcements.js';
+import {
+  adminAnnouncementsRouter,
+  publicAnnouncementsRouter,
+  residentAnnouncementsRouter,
+} from './routes/announcements.js';
 import { adminMessagesRouter, residentMessagesRouter } from './routes/messages.js';
 import ratesRoutes from './routes/rates.js';
 import settlementsRoutes from './routes/settlements.js';
@@ -99,6 +103,7 @@ app.use('/api/annual-readings', annualWindowRouter);
 // Protect ALL /api/admin/* endpoints
 app.use('/api/resident/annual-readings', residentAnnualRouter);
 app.use('/api/resident/water', residentWaterRouter);
+app.use('/api/resident/announcements', residentAnnouncementsRouter);
 app.use('/api/resident/tickets', residentTicketsRouter);
 app.use('/api/resident', residentMessagesRouter);
 app.use('/api/resident', residentRoutes);
