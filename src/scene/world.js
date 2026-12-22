@@ -84,6 +84,17 @@ export function createWorld(canvas, { quality = 'high', reducedMotion = false, o
   const C = new THREE.Vector3(L.estateCenter[0], 0, L.estateCenter[1]);
   shared.uOrigin.value.set(C.x, C.z);
 
+  // The reveal continues well past the outermost shadow caster. Use the
+  // same height slope as revealDepthMaterial to bound the last shadow update.
+  const casters = new THREE.Box3();
+  estate.root.traverse((object) => {
+    if (object.castShadow) casters.expandByObject(object);
+  });
+  const shadowRevealEnd = Math.hypot(
+    Math.max(C.x - casters.min.x, casters.max.x - C.x),
+    Math.max(C.z - casters.min.z, casters.max.z - C.z)
+  ) + casters.max.y / 0.55;
+
   // Oświetlenie studyjne (głębokie cienie w 1.2m wnękach loggii, pod daszkami klatek, na ramach ogrodzeń i huśtawkach)
   scene.add(new THREE.HemisphereLight(0xe4ecff, 0x050608, 0.42));
   const sun = new THREE.DirectionalLight(0xffffff, 2.85);
@@ -129,7 +140,17 @@ export function createWorld(canvas, { quality = 'high', reducedMotion = false, o
   const N = keys.length;
 
   // ---------- postprocessing ----------
-  const composer = new EffectComposer(renderer);
+  // R11F_G11F_B10F keeps highlights above 1.0 for bloom at half the bandwidth
+  // of RGBA16F. The canvas is opaque and no post effect reads alpha.
+  const target = renderer.extensions.has('EXT_color_buffer_float')
+    ? new THREE.WebGLRenderTarget(1, 1, { format: THREE.RGBFormat, type: THREE.UnsignedInt101111Type })
+    : undefined;
+  const composer = new EffectComposer(renderer, target);
+  // Only the scene needs depth. OutputPass and FXAA swap twice per frame,
+  // so the first write buffer always holds the tone-mapped sRGB image.
+  composer.writeBuffer.depthBuffer = false;
+  composer.writeBuffer.texture.format = THREE.RGBAFormat;
+  composer.writeBuffer.texture.type = THREE.UnsignedByteType;
   composer.addPass(new RenderPass(scene, camera));
   const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.46, 0.60, 0.86);
   composer.addPass(bloom);
@@ -137,6 +158,7 @@ export function createWorld(canvas, { quality = 'high', reducedMotion = false, o
   const fxaa = new ShaderPass(FXAAShader);
   composer.addPass(fxaa);
   const finalPass = new ShaderPass(FinalShader);
+  finalPass.needsSwap = false; // Writes directly to the screen.
   composer.addPass(finalPass);
 
   // ---------- stan ----------
@@ -156,6 +178,7 @@ export function createWorld(canvas, { quality = 'high', reducedMotion = false, o
   shared.uReveal.value = reducedMotion ? 5000 : 0;
   let started = false;
   let pending = false;
+  let pausedAt = null;
 
   function requestFrame() {
     if (!started || pending) return;
@@ -177,6 +200,8 @@ export function createWorld(canvas, { quality = 'high', reducedMotion = false, o
     const height = Math.max(1, Math.round(h * scale));
     renderer.setSize(width, height, false);
     composer.setSize(width, height);
+    // Bloom is blurred across five levels. Start at 1/3 of the scene width.
+    bloom.setSize(width * 2 / 3, height * 2 / 3);
     fxaa.uniforms.resolution.value.set(1 / width, 1 / height);
     camera.aspect = w / h;
     camera.fov = w < h ? 52 : 38;
@@ -191,7 +216,7 @@ export function createWorld(canvas, { quality = 'high', reducedMotion = false, o
 
   function frame() {
     pending = false;
-    const now = performance.now();
+    const now = pausedAt ?? performance.now();
     const dt = Math.min((now - lastMs) / 1000, 0.05);
     lastMs = now;
     const t = (now - startMs) / 1000;
@@ -236,9 +261,10 @@ export function createWorld(canvas, { quality = 'high', reducedMotion = false, o
       cars.update(dt);
       dust.update(t);
     }
+    estate.cullTrees(camera, renderer.shadowMap.needsUpdate);
     composer.render();
     onCameraMove?.(camera.position);
-    if (motion) requestFrame();
+    if (motion && pausedAt === null) requestFrame();
   }
 
   resize();
@@ -255,14 +281,24 @@ export function createWorld(canvas, { quality = 'high', reducedMotion = false, o
     setPath(t) {
       if (pathT === t) return;
       pathT = t;
-      requestFrame();
+      if (pausedAt === null) requestFrame();
+    },
+    setPaused(paused) {
+      if (paused) {
+        pausedAt ??= performance.now();
+      } else if (pausedAt !== null) {
+        lastMs = performance.now();
+        startMs += lastMs - pausedAt;
+        pausedAt = null;
+        requestFrame();
+      }
     },
     setIntro(v) {
       if (motion) intro = v;
     },
     setReveal(r) {
       if (!motion || shared.uReveal.value === r) return;
-      renderer.shadowMap.needsUpdate = true;
+      if (Math.min(shared.uReveal.value, r) < shadowRevealEnd) renderer.shadowMap.needsUpdate = true;
       shared.uReveal.value = r;
     },
     setMotion(on) {

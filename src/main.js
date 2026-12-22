@@ -269,7 +269,7 @@ function openAnnouncementSheet(item) {
     <p style="margin-top:18px;font-size:0.82rem;color:var(--text-dim);">Opublikował: ${escapeHtml(item.authorName || 'Zarząd Spółdzielni')}</p>
   `;
   sheet.hidden = false;
-  document.body.style.overflow = 'hidden';
+  syncOverlayState();
   sheetClose?.focus();
 }
 
@@ -359,7 +359,13 @@ function setMobileMenu(open) {
   if (!burger || !mobileMenu) return;
   burger.setAttribute('aria-expanded', String(open));
   mobileMenu.hidden = !open;
+  syncOverlayState();
+}
+
+function syncOverlayState() {
+  const open = sheet?.hidden === false || mobileMenu?.hidden === false;
   document.body.style.overflow = open ? 'hidden' : '';
+  world?.setPaused(open);
 }
 
 // ---------- Okno spraw mieszkańców (Sheet) ----------
@@ -422,14 +428,14 @@ function openSheet(kind) {
   }
 
   sheet.hidden = false;
-  document.body.style.overflow = 'hidden';
+  syncOverlayState();
   sheetClose?.focus();
 }
 
 function closeSheet() {
   if (!sheet || sheet.hidden) return;
   sheet.hidden = true;
-  document.body.style.overflow = '';
+  syncOverlayState();
   lastFocus?.focus?.();
 }
 

@@ -186,6 +186,9 @@ export function buildEstate({ quality = 'high' } = {}) {
   );
   const plinthSide = new THREE.MeshPhysicalMaterial({ color: 0xc8cdd6, metalness: 1, roughness: 0.2 });
   const plinth = new THREE.Mesh(plinthGeo, [plinthTop, plinthSide]);
+  // Shade the overlapping ground layers last, from top to bottom. Opaque
+  // buildings and vegetation already in the depth buffer occlude them.
+  plinth.renderOrder = 3;
   plinth.receiveShadow = true;
   root.add(plinth);
 
@@ -220,6 +223,7 @@ export function buildEstate({ quality = 'high' } = {}) {
     { mode: 'asphalt', sweep: 0.16, rim: 0.7 }
   );
   const roads = new THREE.Mesh(mergeGeometries(roadGeos.map(stripToPosNormal)), roadMat);
+  roads.renderOrder = 1;
   roads.receiveShadow = true;
   root.add(roads);
 
@@ -242,6 +246,7 @@ export function buildEstate({ quality = 'high' } = {}) {
       { mode: 'field', sweep: 0.08, rim: 0.35 }
     );
     const fields = new THREE.Mesh(mergeGeometries(fieldGeos.map(stripToPosNormal)), fieldMat);
+    fields.renderOrder = 2;
     fields.receiveShadow = true;
     root.add(fields);
   }
@@ -325,6 +330,7 @@ export function buildEstate({ quality = 'high' } = {}) {
   return {
     root,
     layout,
+    cullTrees: trees.cullTrees,
     update(t, dt) {
       playground.update(t, dt);
     },

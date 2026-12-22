@@ -294,10 +294,43 @@ export function buildTrees(treePts, randFn, forestPoints = []) {
   const Y = new THREE.Vector3(0, 1, 0);
   const X = new THREE.Vector3(1, 0, 0);
 
+  const batches = [];
+  const frustum = new THREE.Frustum();
+  const projection = new THREE.Matrix4();
+
+  // Share the visible transforms between trunks and crowns. Keep the original
+  // matrices for shadows, since trees outside the camera can still cast them.
+  function cullTrees(camera, drawShadows) {
+    camera.updateMatrixWorld();
+    frustum.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    for (const { trunks, crowns, trees } of batches) {
+      let count = 0;
+      let changed = false;
+      for (const tree of trees) {
+        const visible = drawShadows || frustum.intersectsSphere(tree.bounds);
+        if (visible !== tree.visible) changed = true;
+        tree.visible = visible;
+        if (!visible) continue;
+        // The packed prefix is unchanged up to the first visibility change.
+        if (changed) trunks.setMatrixAt(count, tree.matrix);
+        count++;
+      }
+      trunks.count = crowns.count = count;
+      if (changed) trunks.instanceMatrix.needsUpdate = true;
+    }
+  }
+
   const populate = (pts, geos, tMat, cMat) => {
     if (!pts.length) return;
     const trunks = new THREE.InstancedMesh(geos.trunk, tMat, pts.length);
     const crowns = new THREE.InstancedMesh(geos.crown, cMat, pts.length);
+    crowns.instanceMatrix = trunks.instanceMatrix;
+    trunks.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    geos.trunk.computeBoundingSphere();
+    geos.crown.computeBoundingSphere();
+    const sphere = geos.crown.boundingSphere.clone().union(geos.trunk.boundingSphere);
+    const trees = [];
+    batches.push({ trunks, crowns, trees });
     pts.forEach(([x, z, s], i) => {
       q.setFromAxisAngle(Y, randFn() * Math.PI * 2);
       tilt.setFromAxisAngle(X, (randFn() - 0.5) * 0.06);
@@ -308,10 +341,11 @@ export function buildTrees(treePts, randFn, forestPoints = []) {
       pos.set(x, 0.05, z);
       m4.compose(pos, q, sc);
       trunks.setMatrixAt(i, m4);
-      crowns.setMatrixAt(i, m4);
+      trees.push({ matrix: m4.clone(), bounds: sphere.clone().applyMatrix4(m4), visible: true });
     });
+    // Keep conservative batch bounds even when just a few trees are visible.
     for (const im of [trunks, crowns]) {
-      im.instanceMatrix.needsUpdate = true;
+      im.computeBoundingSphere();
       im.castShadow = true;
       im.receiveShadow = true;
       im.customDepthMaterial = depthMat;
@@ -369,5 +403,5 @@ export function buildTrees(treePts, randFn, forestPoints = []) {
     group.add(bushes);
   }
 
-  return { group };
+  return { group, cullTrees };
 }
