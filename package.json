@@ -7,6 +7,7 @@
   "scripts": {
     "dev": "vite --host",
     "build": "vite build",
+    "bench:render": "node scripts/benchmark-render.mjs",
     "preview": "vite preview --host",
     "osm": "node scripts/fetch-osm.mjs",
     "start": "node server/index.js",
@@ -33,6 +34,7 @@
   },
   "devDependencies": {
     "concurrently": "^10.1.0",
+    "playwright-core": "^1.65.1",
     "vite": "^8.4.4"
   }
 }

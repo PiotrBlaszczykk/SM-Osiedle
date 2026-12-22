@@ -4,6 +4,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { FXAAShader } from 'three/examples/jsm/shaders/FXAAShader.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { buildEstate, PLINTH } from './estate.js';
 import { createVehicleVariants } from './furniture.js';
@@ -55,15 +56,17 @@ function softboxEnvironment(renderer) {
   return tex;
 }
 
-export function createWorld(canvas, { quality = 'high', reducedMotion = false } = {}) {
+export function createWorld(canvas, { quality = 'high', reducedMotion = false, onCameraMove } = {}) {
   const isLow = quality === 'low';
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', alpha: false });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, isLow ? 1.25 : 1.75));
-  renderer.setSize(window.innerWidth, window.innerHeight, false);
+
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.08;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.shadowMap.enabled = true;
+  // Only the reveal changes the static geometry visible to the sun.
+  renderer.shadowMap.autoUpdate = false;
+  renderer.shadowMap.needsUpdate = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.localClippingEnabled = true;
 
@@ -100,6 +103,7 @@ export function createWorld(canvas, { quality = 'high', reducedMotion = false } 
 
   // Ruchome auta i dostawczaki na DK45
   const cars = buildCars(L.roads, isLow ? 4 : 9);
+  cars.update(0);
   scene.add(cars.group);
 
   // Pył świetlny
@@ -125,13 +129,13 @@ export function createWorld(canvas, { quality = 'high', reducedMotion = false } 
   const N = keys.length;
 
   // ---------- postprocessing ----------
-  const size = new THREE.Vector2(window.innerWidth, window.innerHeight);
-  const rt = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: isLow ? 0 : 4 });
-  const composer = new EffectComposer(renderer, rt);
+  const composer = new EffectComposer(renderer);
   composer.addPass(new RenderPass(scene, camera));
-  const bloom = new UnrealBloomPass(new THREE.Vector2(size.x / 2, size.y / 2), 0.46, 0.60, 0.86);
+  const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.46, 0.60, 0.86);
   composer.addPass(bloom);
   composer.addPass(new OutputPass());
+  const fxaa = new ShaderPass(FXAAShader);
+  composer.addPass(fxaa);
   const finalPass = new ShaderPass(FinalShader);
   composer.addPass(finalPass);
 
@@ -145,9 +149,19 @@ export function createWorld(canvas, { quality = 'high', reducedMotion = false } 
   let startMs = 0;
   let lastMs = 0;
   const tmpP = new THREE.Vector3(), tmpL = new THREE.Vector3();
+  const offset = new THREE.Vector3();
+  const up = new THREE.Vector3(0, 1, 0);
   let shiftCur = keys[0].shift;
   let narrow = window.innerWidth < 900;
   shared.uReveal.value = reducedMotion ? 5000 : 0;
+  let started = false;
+  let pending = false;
+
+  function requestFrame() {
+    if (!started || pending) return;
+    pending = true;
+    requestAnimationFrame(frame);
+  }
 
   window.addEventListener('pointermove', (e) => {
     pointer.set((e.clientX / window.innerWidth) * 2 - 1, (e.clientY / window.innerHeight) * 2 - 1);
@@ -156,15 +170,27 @@ export function createWorld(canvas, { quality = 'high', reducedMotion = false } 
   function resize() {
     const w = window.innerWidth, h = window.innerHeight;
     narrow = w < 900;
-    renderer.setSize(w, h, false);
-    composer.setSize(w, h);
+    // Keep the 3D framebuffer within a fixed pixel budget on high-DPI screens.
+    const pixels = isLow ? 1280 * 720 : 1920 * 1080;
+    const scale = Math.min(window.devicePixelRatio, isLow ? 1.25 : 1.75, Math.sqrt(pixels / (w * h)));
+    const width = Math.max(1, Math.round(w * scale));
+    const height = Math.max(1, Math.round(h * scale));
+    renderer.setSize(width, height, false);
+    composer.setSize(width, height);
+    fxaa.uniforms.resolution.value.set(1 / width, 1 / height);
     camera.aspect = w / h;
     camera.fov = w < h ? 52 : 38;
     camera.updateProjectionMatrix();
+    requestFrame();
   }
   window.addEventListener('resize', resize);
+  canvas.addEventListener('webglcontextrestored', () => {
+    renderer.shadowMap.needsUpdate = true;
+    requestFrame();
+  });
 
   function frame() {
+    pending = false;
     const now = performance.now();
     const dt = Math.min((now - lastMs) / 1000, 0.05);
     lastMs = now;
@@ -183,12 +209,11 @@ export function createWorld(canvas, { quality = 'high', reducedMotion = false } 
     const heroW = THREE.MathUtils.clamp(1 - curT * 1.2, 0, 1);
     if (heroW > 0) {
       const ang = (motion ? Math.sin(t * 0.07) * 0.14 : 0) * heroW;
-      const off = tmpP.clone().sub(tmpL);
-      off.applyAxisAngle(new THREE.Vector3(0, 1, 0), ang);
+      offset.subVectors(tmpP, tmpL).applyAxisAngle(up, ang);
       const ie = 1 - Math.pow(1 - intro, 3);
-      off.multiplyScalar(1 + (1 - ie) * 0.55 * heroW);
-      off.y += (1 - ie) * 120 * heroW;
-      tmpP.copy(tmpL).add(off);
+      offset.multiplyScalar(1 + (1 - ie) * 0.55 * heroW);
+      offset.y += (1 - ie) * 120 * heroW;
+      tmpP.copy(tmpL).add(offset);
     }
 
     camera.position.copy(tmpP);
@@ -202,17 +227,18 @@ export function createWorld(canvas, { quality = 'high', reducedMotion = false } 
     const seg = Math.min(N - 2, Math.floor(curT));
     const f = THREE.MathUtils.smoothstep(curT - seg, 0, 1);
     const shiftTarget = narrow ? 0 : THREE.MathUtils.lerp(keys[seg].shift, keys[seg + 1].shift, f);
-    shiftCur += (shiftTarget - shiftCur) * (1 - Math.exp(-dt * 4));
+    shiftCur += (shiftTarget - shiftCur) * (motion ? 1 - Math.exp(-dt * 4) : 1);
     const w = window.innerWidth, h = window.innerHeight;
     camera.setViewOffset(w, h, -shiftCur * w, 0, w, h);
 
-    estate.update(t, dt);
     if (motion) {
+      estate.update(t, dt);
       cars.update(dt);
       dust.update(t);
     }
     composer.render();
-    requestAnimationFrame(frame);
+    onCameraMove?.(camera.position);
+    if (motion) requestFrame();
   }
 
   resize();
@@ -223,21 +249,28 @@ export function createWorld(canvas, { quality = 'high', reducedMotion = false } 
     keysCount: N,
     start() {
       startMs = lastMs = performance.now();
-      requestAnimationFrame(frame);
+      started = true;
+      requestFrame();
     },
     setPath(t) {
+      if (pathT === t) return;
       pathT = t;
+      requestFrame();
     },
     setIntro(v) {
-      intro = v;
+      if (motion) intro = v;
     },
     setReveal(r) {
+      if (!motion || shared.uReveal.value === r) return;
+      renderer.shadowMap.needsUpdate = true;
       shared.uReveal.value = r;
     },
     setMotion(on) {
       motion = on;
+      requestFrame();
       if (!on) {
         shared.uSweep.value = -99999;
+        renderer.shadowMap.needsUpdate = true;
         shared.uReveal.value = 5000;
         intro = 1;
       }
@@ -290,7 +323,6 @@ function buildCars(roads, count) {
     const vg = vList[i % vList.length];
     const car = new THREE.Group();
     const b = new THREE.Mesh(vg.bodyGeo, body);
-    b.castShadow = true;
     const c = new THREE.Mesh(vg.cabGeo, glass);
     const w = new THREE.Mesh(vg.wheelGeo, tire);
     car.add(b, c, w);

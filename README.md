@@ -26,6 +26,15 @@ npm run build
 npm run preview
 ```
 
+## Koszt renderowania 3D
+
+Po `npm install` uruchom `npm run bench:render`. Potrzebny jest lokalny Google Chrome z WebGL 2.
+Skrypt uruchamia trzy przeloty w trybie `high` przy 1854 × 936 px i DPR 1. W każdym pomija intro, rozgrzewa scenę przez 20 klatek i mierzy kolejne 210. Czas obejmuje pracę CPU, GPU i synchronizację przez odczyt jednego piksela. Wyniki dotyczą samej sceny 3D.
+
+**Im mniej punktów, tym lepiej.** Wynik to 1000 × mediana średnich czasów klatki z trzech przelotów / czas bazowy.
+Domyślne 1000 punktów odpowiada 51,18 ms na `c5b8393` w Chrome 158 na AMD Radeon Graphics (Renoir).
+Porównuj wyniki na tym samym GPU i przy podobnym obciążeniu. Własny czas bazowy w ms możesz podać przez `npm run bench:render -- 51.18`.
+
 ## Wdrożenie na Vercel
 Repozytorium zawiera gotową konfigurację `vercel.json` oraz `.nvmrc` (Node 22).
 - **Przez GitHub**: wypchnij repozytorium i połącz je w panelu Vercel (framework Vite wykrywa się automatycznie, katalog wyjściowy `dist`).

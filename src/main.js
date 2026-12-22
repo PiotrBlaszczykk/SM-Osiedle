@@ -635,7 +635,7 @@ async function boot() {
   setLoaderProgress(18);
 
   try {
-    world = createWorld(canvas, { quality: detectQuality(), reducedMotion });
+    world = createWorld(canvas, { quality: detectQuality(), reducedMotion, onCameraMove: updateHud });
     setLoaderProgress(62);
     await world.warmup();
     setLoaderProgress(92);
@@ -733,19 +733,18 @@ function syncScrollState() {
 
 window.addEventListener('scroll', syncScrollState, { passive: true });
 
-// Pętla telemetrii HUD (współrzędne i wysokość lotu)
-function updateHud() {
-  if (world && hudCoords && hudAlt) {
-    const p = world.camera.position;
-    const alt = Math.max(0, Math.round(p.y));
-    const lat = contact.geo.lat - p.z / 111320;
-    const lon = contact.geo.lon + p.x / (111320 * Math.cos((contact.geo.lat * Math.PI) / 180));
-    hudCoords.textContent = `${lat.toFixed(5)}° N · ${lon.toFixed(5)}° E`;
-    hudAlt.textContent = `WYS. ${alt} m`;
-  }
-  requestAnimationFrame(updateHud);
+const hudVisible = window.matchMedia('(min-width: 861px)');
+const metersPerDegreeLon = 111320 * Math.cos((contact.geo.lat * Math.PI) / 180);
+
+function updateHud(position) {
+  if (!hudVisible.matches || !hudCoords || !hudAlt) return;
+  const lat = contact.geo.lat - position.z / 111320;
+  const lon = contact.geo.lon + position.x / metersPerDegreeLon;
+  const coords = `${lat.toFixed(5)}° N · ${lon.toFixed(5)}° E`;
+  const alt = `WYS. ${Math.max(0, Math.round(position.y))} m`;
+  if (hudCoords.textContent !== coords) hudCoords.textContent = coords;
+  if (hudAlt.textContent !== alt) hudAlt.textContent = alt;
 }
-requestAnimationFrame(updateHud);
 
 motionBtn?.addEventListener('click', () => {
   reducedMotion = !reducedMotion;

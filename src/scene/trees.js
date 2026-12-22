@@ -11,16 +11,6 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { patchMaterial, revealDepthMaterial } from './shaders.js';
 import { THUJA_ROWS, BUSH_CLUSTERS } from '../data/surveyDetail.js';
 
-function strip(g) {
-  // Ważne: normalne wierzchołkowe liczymy PRZED toNonIndexed(), dzięki czemu listowie ma gładkie, naturalne światłocienie!
-  if (!g.attributes.normal) g.computeVertexNormals();
-  const ng = g.index ? g.toNonIndexed() : g;
-  const out = new THREE.BufferGeometry();
-  out.setAttribute('position', ng.attributes.position);
-  out.setAttribute('normal', ng.attributes.normal);
-  return out;
-}
-
 // Gładka, organicznie pofałdowana kępa liści (na bazie indeksowanej sfery ze współdzielonymi wierzchołkami!)
 function leafyCluster(rx, ry, rz, segW, segH, seed) {
   const g = new THREE.SphereGeometry(1, segW, segH);
@@ -35,7 +25,7 @@ function leafyCluster(rx, ry, rz, segW, segH, seed) {
     p.setXYZ(i, x * rx * n, y * ry * n, z * rz * n);
   }
   g.computeVertexNormals();
-  return strip(g);
+  return g;
 }
 
 function limbGeo(x1, y1, z1, x2, y2, z2, r1, r2) {
@@ -49,7 +39,7 @@ function limbGeo(x1, y1, z1, x2, y2, z2, r1, r2) {
       new THREE.Vector3(1, 1, 1)
     )
   );
-  return strip(c);
+  return c;
 }
 
 // 1. Wierzba płacząca (szerokie łukowate konary + puszysta kopuła + kaskady drobnych zwisających girland liści!)
@@ -177,7 +167,7 @@ function createSpruceGeos() {
   const tip = new THREE.ConeGeometry(0.42, 1.35, 10);
   tip.computeVertexNormals();
   tip.translate(0, 9.7, 0);
-  crownParts.push(strip(tip));
+  crownParts.push(tip);
   return { trunk, crown: mergeGeometries(crownParts, false) };
 }
 
@@ -233,7 +223,37 @@ function createBushGeo() {
   return mergeGeometries(parts, false);
 }
 
-export function buildTrees(treePts, randFn) {
+// The camera stays above or outside the forest. One cluster per tier is
+// enough there. The trees along the flight path use the full models.
+function createForestGeos(kind) {
+  const pine = kind === 'pine';
+  const evergreen = pine || kind === 'spruce';
+  const trunk = limbGeo(0, 0, 0, 0, evergreen ? 10 : 7, 0, 0.22, 0.06);
+  const parts = [];
+  if (evergreen) {
+    const tiers = pine ? 6 : 9;
+    for (let i = 0; i < tiers; i++) {
+      const t = i / (tiers - 1);
+      const radius = 2.25 - t * (pine ? 1.45 : 1.81);
+      const tuft = leafyCluster(radius, 0.66 - t * 0.2, radius, 7, 4, i);
+      tuft.translate(0, (pine ? 5.2 : 1.25) + i * (pine ? 1.18 : 1), 0);
+      parts.push(tuft);
+    }
+  } else {
+    const birch = kind === 'birch';
+    const width = birch ? 1.32 : 1.85;
+    for (let i = 0; i < 6; i++) {
+      const a = i * 2.4;
+      const r = (birch ? 1.05 : 1.65) * (1 - i / 6);
+      const tuft = leafyCluster(width, 1.65, width, 7, 5, i);
+      tuft.translate(Math.cos(a) * r, 5.8 + i * (birch ? 0.85 : 0.62), Math.sin(a) * r);
+      parts.push(tuft);
+    }
+  }
+  return { trunk, crown: mergeGeometries(parts) };
+}
+
+export function buildTrees(treePts, randFn, forestPoints = []) {
   const group = new THREE.Group();
   const depthMat = revealDepthMaterial();
 
@@ -259,6 +279,8 @@ export function buildTrees(treePts, randFn) {
   );
 
   const buckets = { willow: [], birch: [], deciduous: [], spruce: [], pine: [] };
+  const forest = { birch: [], deciduous: [], spruce: [], pine: [] };
+  for (const pt of forestPoints) forest[pt[3]].push(pt);
   for (const pt of treePts) {
     const kind = buckets[pt[3]] ? pt[3] : pt[0] < -95 && randFn() > 0.38 ? 'pine' : 'deciduous';
     buckets[kind].push(pt);
@@ -298,9 +320,13 @@ export function buildTrees(treePts, randFn) {
   };
 
   populate(buckets.willow, createWillowGeos(), trunkMat, willowMat);
+  populate(forest.birch, createForestGeos('birch'), birchTrunkMat, deciduousMat);
   populate(buckets.birch, createBirchGeos(), birchTrunkMat, deciduousMat);
+  populate(forest.deciduous, createForestGeos('deciduous'), trunkMat, deciduousMat);
   populate(buckets.deciduous, createDeciduousGeos(), trunkMat, deciduousMat);
+  populate(forest.spruce, createForestGeos('spruce'), trunkMat, coniferMat);
   populate(buckets.spruce, createSpruceGeos(), trunkMat, coniferMat);
+  populate(forest.pine, createForestGeos('pine'), trunkMat, coniferMat);
   populate(buckets.pine, createPineGeos(), trunkMat, coniferMat);
 
   // ---------- Szpalery tuj kolumnowych ----------

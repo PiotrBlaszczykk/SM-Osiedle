@@ -248,6 +248,7 @@ export function buildEstate({ quality = 'high' } = {}) {
 
   // ---------- 5. Botanicznie wierne drzewa (las za DK45 + zinwentaryzowane drzewa, wierzby, brzozy, świerki i tuje) ----------
   const treePts = [];
+  const forest = [];
   const onRoad = (x, z) =>
     data.roads.some((rd) => {
       if (!['primary', 'secondary', 'tertiary', 'residential', 'unclassified', 'service'].includes(rd.kind)) return false;
@@ -277,7 +278,7 @@ export function buildEstate({ quality = 'high' } = {}) {
         if (!inBuiltEstate(px, pz) && pointInPoly(px, pz, r) && inPlinth(px, pz, 5) && !onRoad(px, pz)) {
           const rKind = rnd();
           const sp = rKind > 0.48 ? 'pine' : rKind > 0.25 ? 'spruce' : rKind > 0.10 ? 'deciduous' : 'birch';
-          treePts.push([px, pz, 0.86 + rnd() * 0.52, sp]);
+          forest.push([px, pz, 0.86 + rnd() * 0.52, sp]);
         }
       }
     }
@@ -292,7 +293,7 @@ export function buildEstate({ quality = 'high' } = {}) {
     if (inPlinth(t[0], t[1], 4)) treePts.push(t);
   }
 
-  const trees = buildTrees(treePts, rnd);
+  const trees = buildTrees(treePts, rnd, forest);
   root.add(trees.group);
 
   // ---------- 6. Prawdziwy otwarty trawiasty plac zabaw i skwer osiedlowy ----------
@@ -317,7 +318,7 @@ export function buildEstate({ quality = 'high' } = {}) {
       blockLines.reduce((a, b) => a + b.cx, 0) / Math.max(1, blockLines.length),
       (blockLines[0]?.minZ + gMaxZ) / 2 || 20,
     ],
-    counts: { blocks: blockLines.length, segments: 12, garageRows: garageRows.length, trees: treePts.length },
+    counts: { blocks: blockLines.length, segments: 12, garageRows: garageRows.length, trees: treePts.length + forest.length },
     roads: data.roads,
   };
 

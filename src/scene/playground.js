@@ -11,6 +11,7 @@
 //   7. Ławki parkowe z listewkami oraz kwadratowe kosze na śmieci wzdłuż alejek.
 
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { patchMaterial, revealDepthMaterial } from './shaders.js';
 
 export function buildPlayground() {
@@ -330,6 +331,29 @@ export function buildPlayground() {
   addParkBench(-15.8, 22.8, ROT, false);                 // przy głównej alejce płn.
   addParkBench(8.4, 27.2, ROT, true);                    // pod wierzbami (sv_gap_dc.png!)
   addParkBench(-13.5, 42.8, ROT + Math.PI, false);       // przy żywopłocie naprzeciw karuzeli
+
+  // Leave the animated parts in their original coordinate systems.
+  const pivots = new Set([...swingSeats, seesawBeam, springRocker, carouselSpin]);
+  const batches = new Map();
+  group.updateMatrixWorld();
+  group.traverse((part) => {
+    if (!part.isMesh) return;
+    if (pivots.has(part.parent)) {
+      part.castShadow = false;
+      return;
+    }
+    if (!batches.has(part.material)) batches.set(part.material, []);
+    batches.get(part.material).push(part);
+  });
+
+  // One draw per material for the fixed rails, benches and fittings.
+  for (const [material, parts] of batches) {
+    const geometries = parts.map((part) => {
+      part.removeFromParent();
+      return part.geometry.applyMatrix4(part.matrixWorld);
+    });
+    add(mergeGeometries(geometries), material, group, parts[0].castShadow);
+  }
 
   return {
     group,
