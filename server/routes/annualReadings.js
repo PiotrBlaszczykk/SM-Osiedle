@@ -12,35 +12,11 @@ import {
   computeAnnualWindow,
   computeBannerType,
   getRequiredMetersForApartment,
+  normalizeAnnualSubmission,
+  normalizeManagerSubmissionMethod,
   parseSimulatedDate,
+  validateRequiredReadings,
 } from '../annualReadings.js';
-
-function parseMeterValue(raw) {
-  if (typeof raw === 'number') {
-    return Number.isFinite(raw) && raw >= 0 ? Math.round(raw * 1000) / 1000 : null;
-  }
-  if (raw === null || raw === undefined) return null;
-  const cleaned = String(raw).trim().replace(/\s+/g, '').replace(',', '.');
-  if (!cleaned) return null;
-  const num = Number(cleaned);
-  return Number.isFinite(num) && num >= 0 ? Math.round(num * 1000) / 1000 : null;
-}
-
-function resolveReadingsInput(rawReadings) {
-  const map = new Map();
-  if (Array.isArray(rawReadings)) {
-    for (const item of rawReadings) {
-      if (item && typeof item.key === 'string') {
-        map.set(item.key, item.value);
-      }
-    }
-  } else if (rawReadings && typeof rawReadings === 'object') {
-    for (const [k, v] of Object.entries(rawReadings)) {
-      map.set(k, v);
-    }
-  }
-  return map;
-}
 
 // 1. Shared window endpoint: GET /api/annual-readings/window (resident OR manager)
 export const annualWindowRouter = Router();
@@ -64,8 +40,9 @@ residentAnnualRouter.get('/', (req, res) => {
   const apartments = owned.map((apt) => {
     const requiredMeters = getRequiredMetersForApartment(apt);
     const allSubs = store.annualMeterSubmissions
-      .filter((s) => s.apartmentNumber === apt.number)
-      .sort((a, b) => b.year - a.year || new Date(b.submittedAt).getTime() - new Date(a.submittedAt).getTime());
+      .filter((s) => s.apartmentNumber === apt.number || s.apartmentId === apt.id)
+      .sort((a, b) => b.year - a.year || new Date(b.submittedAt).getTime() - new Date(a.submittedAt).getTime())
+      .map(normalizeAnnualSubmission);
 
     const submission = allSubs.find((s) => s.year === windowInfo.settlementYear) || null;
     const history = allSubs.filter((s) => s.year !== windowInfo.settlementYear);
@@ -130,13 +107,19 @@ function handleResidentSubmit(req, res, rawCode) {
   }
 
   const existing = store.annualMeterSubmissions.find(
-    (s) => s.apartmentNumber === apt.number && s.year === windowInfo.settlementYear
+    (s) => (s.apartmentId === apt.id || s.apartmentNumber === apt.number) && s.year === windowInfo.settlementYear
   );
   if (existing) {
+    const normExisting = normalizeAnnualSubmission(existing);
+    const alreadyMsg =
+      normExisting.source === 'manager_paper'
+        ? `Stany liczników dla mieszkania ${apt.number} za rok ${windowInfo.settlementYear} zostały już wprowadzone przez spółdzielnię.`
+        : `Stany liczników dla mieszkania ${apt.number} za rok ${windowInfo.settlementYear} zostały już przesłane.`;
     return res.status(409).json({
-      error: `Stany liczników dla mieszkania ${apt.number} za rok ${windowInfo.settlementYear} zostały już przesłane.`,
+      error: alreadyMsg,
       code: 'ALREADY_SUBMITTED',
-      submission: existing,
+      existingSubmissionId: normExisting.id,
+      submission: normExisting,
     });
   }
 
@@ -147,21 +130,14 @@ function handleResidentSubmit(req, res, rawCode) {
     });
   }
 
-  const inputMap = resolveReadingsInput(rawReadings);
-  const normalizedReadings = [];
-  for (const meter of requiredMeters) {
-    const val = parseMeterValue(inputMap.get(meter.key));
-    if (val === null) {
-      return res.status(400).json({
-        error: `Podaj poprawną nieujemną wartość dla licznika: ${meter.label}.`,
-        field: meter.key,
-      });
-    }
-    normalizedReadings.push({
-      ...meter,
-      value: val,
+  const validation = validateRequiredReadings(requiredMeters, rawReadings);
+  if (!validation.ok) {
+    return res.status(400).json({
+      error: validation.error,
+      field: validation.field,
     });
   }
+  const normalizedReadings = validation.readings;
 
   const nowIso = new Date().toISOString();
   const submission = {
@@ -172,7 +148,14 @@ function handleResidentSubmit(req, res, rawCode) {
     userId: req.user.id,
     residentName: req.user.fullName,
     submittedAt: nowIso,
+    source: 'resident',
+    submissionMethod: 'online',
+    submittedByRole: req.user.role,
+    submittedByUserId: req.user.id,
+    submittedByName: req.user.fullName || req.user.username || 'Mieszkaniec',
+    note: '',
     confirmedByResident: true,
+    confirmedByManager: false,
     readings: normalizedReadings,
   };
 
@@ -205,7 +188,7 @@ function handleResidentSubmit(req, res, rawCode) {
 
   return res.status(201).json({
     ok: true,
-    submission,
+    submission: normalizeAnnualSubmission(submission),
     bannerType: 'none',
   });
 }
@@ -233,15 +216,17 @@ adminAnnualRouter.get('/', (req, res) => {
 
   const usersById = new Map(store.users.map((u) => [u.id, u]));
   const subsByApt = new Map();
-  for (const sub of store.annualMeterSubmissions) {
-    if (sub.year === year && !subsByApt.has(sub.apartmentNumber)) {
-      subsByApt.set(sub.apartmentNumber, sub);
+  for (const rawSub of store.annualMeterSubmissions) {
+    if (rawSub.year === year && !subsByApt.has(rawSub.apartmentNumber)) {
+      subsByApt.set(rawSub.apartmentNumber, normalizeAnnualSubmission(rawSub));
     }
   }
 
   let totalWithMeters = 0;
   let submittedCount = 0;
   let pendingCount = 0;
+  let submittedByResidentCount = 0;
+  let submittedByManagerCount = 0;
 
   let apartments = store.apartments.map((apt) => {
     const requiredMeters = getRequiredMetersForApartment(apt);
@@ -262,6 +247,14 @@ adminAnnualRouter.get('/', (req, res) => {
       status = 'submitted';
     }
 
+    if (submission) {
+      if (submission.source === 'manager_paper') {
+        submittedByManagerCount += 1;
+      } else {
+        submittedByResidentCount += 1;
+      }
+    }
+
     const ownerUser = apt.ownerUserId ? usersById.get(apt.ownerUserId) : null;
 
     return {
@@ -272,6 +265,7 @@ adminAnnualRouter.get('/', (req, res) => {
       staircase: apt.staircase,
       unit: apt.unit,
       area: apt.area,
+      hasResidentAccount: Boolean(ownerUser),
       owner: ownerUser
         ? {
             id: ownerUser.id,
@@ -298,10 +292,131 @@ adminAnnualRouter.get('/', (req, res) => {
       totalWithMeters,
       submittedCount,
       pendingCount,
+      submittedByResidentCount,
+      submittedByManagerCount,
     },
     apartments,
   });
 });
+
+function handleAdminSubmitForApartment(req, res, rawCode) {
+  const normalizedCode = normalizeApartmentNumber(String(rawCode || '').replace('-', '/'));
+  if (!normalizedCode) {
+    return res.status(400).json({ error: 'Nieprawidłowy numer mieszkania (np. 10/2).' });
+  }
+
+  const store = loadStore();
+  const apt = store.apartments.find((a) => a.number === normalizedCode);
+  if (!apt) {
+    return res.status(404).json({ error: `Nie znaleziono mieszkania ${normalizedCode}.` });
+  }
+
+  const requiredMeters = getRequiredMetersForApartment(apt);
+  if (requiredMeters.length === 0) {
+    return res.status(400).json({
+      error: `Mieszkanie ${apt.number} nie ma skonfigurowanych liczników wymagających rocznego odczytu.`,
+    });
+  }
+
+  const windowInfo = computeAnnualWindow(store.settings?.simulatedDate);
+  const { year: rawYear, confirmed, readings: rawReadings, note: rawNote, submissionMethod: rawMethod } = req.body || {};
+
+  let targetYear = windowInfo.settlementYear;
+  if (rawYear !== undefined && rawYear !== null && rawYear !== '') {
+    const parsedYear = Number.parseInt(String(rawYear), 10);
+    if (!Number.isInteger(parsedYear) || parsedYear < 2000 || parsedYear > 2100) {
+      return res.status(400).json({
+        error: 'Nieprawidłowy rok rozliczeniowy (podaj liczbę całkowitą z zakresu 2000–2100).',
+      });
+    }
+    targetYear = parsedYear;
+  }
+
+  if (confirmed !== true) {
+    return res.status(400).json({
+      error: 'Wymagane jest potwierdzenie poprawności wprowadzonych stanów liczników (confirmed: true).',
+    });
+  }
+
+  const submissionMethod = normalizeManagerSubmissionMethod(rawMethod);
+  if (!submissionMethod) {
+    return res.status(400).json({
+      error: 'Nieprawidłowa metoda przekazania danych (dozwolone: paper, phone, in_person, other).',
+    });
+  }
+
+  const note = String(rawNote ?? '').trim().slice(0, 500);
+
+  const existing = store.annualMeterSubmissions.find(
+    (s) => (s.apartmentId === apt.id || s.apartmentNumber === apt.number) && s.year === targetYear
+  );
+  if (existing) {
+    const normExisting = normalizeAnnualSubmission(existing);
+    return res.status(409).json({
+      error: `Stany liczników dla mieszkania ${apt.number} za rok ${targetYear} są już zapisane. Aby wprowadzić je ponownie, użyj najpierw opcji cofnięcia / otwarcia ponownego.`,
+      code: 'ALREADY_SUBMITTED',
+      existingSubmissionId: normExisting.id,
+      submission: normExisting,
+    });
+  }
+
+  const validation = validateRequiredReadings(requiredMeters, rawReadings);
+  if (!validation.ok) {
+    return res.status(400).json({
+      error: validation.error,
+      field: validation.field,
+    });
+  }
+
+  const ownerUser = apt.ownerUserId
+    ? store.users.find((u) => u.id === apt.ownerUserId) || null
+    : null;
+  const managerName =
+    req.user.fullName ||
+    req.user.username ||
+    (req.user.role === 'admin' ? 'Administrator' : 'Zarządca');
+  const nowIso = new Date().toISOString();
+
+  const submission = {
+    id: `amr-${crypto.randomUUID().slice(0, 8)}`,
+    year: targetYear,
+    apartmentId: apt.id,
+    apartmentNumber: apt.number,
+    userId: ownerUser ? ownerUser.id : null,
+    residentName: ownerUser ? ownerUser.fullName : null,
+    submittedAt: nowIso,
+    source: 'manager_paper',
+    submissionMethod,
+    submittedByRole: req.user.role,
+    submittedByUserId: req.user.id,
+    submittedByName: managerName,
+    note,
+    confirmedByManager: true,
+    confirmedByResident: false,
+    readings: validation.readings,
+  };
+
+  store.annualMeterSubmissions.unshift(submission);
+  saveStore(store);
+
+  return res.status(201).json({
+    ok: true,
+    submission: normalizeAnnualSubmission(submission),
+    apartment: {
+      apartmentId: apt.id,
+      apartmentCode: apt.number,
+      hasResidentAccount: Boolean(ownerUser),
+    },
+  });
+}
+
+// Supports both /api/admin/annual-readings/10%2F2 (or 10-2) AND /api/admin/annual-readings/10/2
+adminAnnualRouter.post('/:apartmentCode', (req, res) =>
+  handleAdminSubmitForApartment(req, res, req.params.apartmentCode)
+);
+adminAnnualRouter.post('/:staircase/:unit', (req, res) =>
+  handleAdminSubmitForApartment(req, res, `${req.params.staircase}/${req.params.unit}`)
+);
 
 adminAnnualRouter.put('/simulated-date', (req, res) => {
   const raw = req.body?.simulatedDate;

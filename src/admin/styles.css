@@ -4622,3 +4622,218 @@ button {
     width: 100%;
   }
 }
+
+/* Manager Paper Meter Entry & Source Breakdown */
+.annual-kpi-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+@media (max-width: 1080px) {
+  .annual-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 600px) {
+  .annual-kpi-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.kpi-card--manager {
+  border-color: rgba(147, 197, 253, 0.34);
+  background:
+    radial-gradient(ellipse 90% 70% at 50% 0%, rgba(96, 165, 250, 0.09), transparent 70%),
+    var(--bg-card);
+}
+
+.kpi-source-split {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 4px 0 2px;
+}
+
+.kpi-source-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.86rem;
+  color: var(--text-muted);
+}
+
+.kpi-source-row__label {
+  flex: 1;
+}
+
+.kpi-source-row__val {
+  color: #ffffff;
+  font-size: 1.02rem;
+  font-weight: 700;
+}
+
+.kpi-source-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.kpi-source-dot--online {
+  background: var(--positive);
+}
+
+.kpi-source-dot--manager {
+  background: #93c5fd;
+}
+
+.badge--manager {
+  color: #bfdbfe;
+  background: rgba(59, 130, 246, 0.16);
+  border-color: rgba(147, 197, 253, 0.38);
+}
+
+.badge--muted {
+  color: #9ca3af;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px dashed rgba(203, 213, 225, 0.24);
+}
+
+.reading-status-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.reading-status-meta {
+  font-size: 0.76rem;
+  color: var(--text-dim);
+  line-height: 1.35;
+}
+
+.inline-link {
+  color: #cbd5e1;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.inline-link:hover {
+  color: #ffffff;
+}
+
+.reading-note {
+  margin-top: 6px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(147, 197, 253, 0.2);
+  background: rgba(59, 130, 246, 0.07);
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  max-width: 300px;
+  line-height: 1.38;
+  word-break: break-word;
+}
+
+.reading-note__label {
+  color: #bfdbfe;
+  font-weight: 600;
+}
+
+.annual-modal--manager {
+  width: min(640px, 100%);
+}
+
+.annual-modal--manager .modal-dialog__head {
+  padding: 18px 22px 12px;
+}
+
+.annual-modal--manager .modal-dialog__body {
+  padding: 14px 22px 18px;
+}
+
+.annual-modal--manager .annual-meter-field {
+  padding: 11px 13px;
+  gap: 6px;
+}
+
+.annual-modal--manager .annual-confirm-check {
+  padding: 10px 13px;
+}
+
+.annual-modal--manager .annual-modal__footer {
+  margin-top: 10px;
+  padding-top: 12px;
+}
+
+.admin-paper-meta-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+}
+
+.admin-paper-textarea {
+  min-height: 64px;
+  resize: vertical;
+  line-height: 1.45;
+  padding: 9px 12px;
+  font-family: inherit;
+}
+
+.annual-confirm-summary-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.annual-confirm-summary-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.85rem;
+}
+
+.annual-confirm-summary-row__label {
+  color: var(--text-dim);
+}
+
+.annual-confirm-summary-row__val {
+  color: var(--text);
+  text-align: right;
+  max-width: 72%;
+  word-break: break-word;
+}
+
+.annual-submitted-box--manager {
+  border-color: rgba(147, 197, 253, 0.36);
+  background: rgba(59, 130, 246, 0.08);
+}
+
+.annual-check-circle--manager {
+  background: rgba(59, 130, 246, 0.16);
+  border-color: rgba(147, 197, 253, 0.42);
+  color: #93c5fd;
+}
+
+.annual-manager-note {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-xs);
+  border: 1px solid rgba(147, 197, 253, 0.24);
+  background: rgba(15, 23, 42, 0.45);
+  font-size: 0.84rem;
+  color: #e2e8f0;
+  line-height: 1.45;
+}
+
+.annual-manager-note__label {
+  color: #93c5fd;
+  font-weight: 600;
+  margin-right: 4px;
+}

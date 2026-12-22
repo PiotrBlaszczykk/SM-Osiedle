@@ -229,6 +229,11 @@ export const api = {
       method: 'PUT',
       body: { simulatedDate },
     }),
+  submitAdminAnnualReadings: (apartmentCode, payload) =>
+    request(`/api/admin/annual-readings/${encodeURIComponent(apartmentCode)}`, {
+      method: 'POST',
+      body: payload,
+    }),
   deleteAdminAnnualReading: (submissionId) =>
     request(`/api/admin/annual-readings/${encodeURIComponent(submissionId)}`, {
       method: 'DELETE',

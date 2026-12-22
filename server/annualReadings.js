@@ -189,6 +189,101 @@ export function getRequiredMetersForApartment(apartment) {
   return meters;
 }
 
+export const VALID_MANAGER_SUBMISSION_METHODS = new Set([
+  'paper',
+  'phone',
+  'in_person',
+  'other',
+]);
+
+export const SUBMISSION_METHOD_LABELS = {
+  online: 'Panel mieszkańca',
+  paper: 'Kartka ze skrzynki',
+  phone: 'Telefonicznie',
+  in_person: 'Osobiście w biurze',
+  other: 'Inny sposób',
+};
+
+export function normalizeManagerSubmissionMethod(raw) {
+  if (raw === undefined || raw === null || raw === '') return 'paper';
+  const cleaned = String(raw).trim().toLowerCase();
+  return VALID_MANAGER_SUBMISSION_METHODS.has(cleaned) ? cleaned : null;
+}
+
+export function parseMeterReadingValue(raw) {
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) && raw >= 0 ? Math.round(raw * 1000) / 1000 : null;
+  }
+  if (raw === null || raw === undefined) return null;
+  const cleaned = String(raw).trim().replace(/s+/g, '').replace(',', '.');
+  if (!cleaned) return null;
+  const num = Number(cleaned);
+  return Number.isFinite(num) && num >= 0 ? Math.round(num * 1000) / 1000 : null;
+}
+
+export function resolveReadingsInput(rawReadings) {
+  const map = new Map();
+  if (Array.isArray(rawReadings)) {
+    for (const item of rawReadings) {
+      if (item && typeof item.key === 'string') {
+        map.set(item.key, item.value);
+      }
+    }
+  } else if (rawReadings && typeof rawReadings === 'object') {
+    for (const [k, v] of Object.entries(rawReadings)) {
+      map.set(k, v);
+    }
+  }
+  return map;
+}
+
+export function validateRequiredReadings(requiredMeters, rawReadings) {
+  const inputMap = resolveReadingsInput(rawReadings);
+  const normalizedReadings = [];
+  for (const meter of requiredMeters) {
+    const val = parseMeterReadingValue(inputMap.get(meter.key));
+    if (val === null) {
+      return {
+        ok: false,
+        error: `Podaj poprawną nieujemną wartość dla licznika: ${meter.label}.`,
+        field: meter.key,
+      };
+    }
+    normalizedReadings.push({
+      ...meter,
+      value: val,
+    });
+  }
+  return { ok: true, readings: normalizedReadings };
+}
+
+export function normalizeAnnualSubmission(sub) {
+  if (!sub) return null;
+  const source = sub.source === 'manager_paper' ? 'manager_paper' : 'resident';
+  const isManager = source === 'manager_paper';
+  const submissionMethod = isManager
+    ? (VALID_MANAGER_SUBMISSION_METHODS.has(sub.submissionMethod) ? sub.submissionMethod : 'paper')
+    : (sub.submissionMethod || 'online');
+
+  return {
+    ...sub,
+    source,
+    submissionMethod,
+    submissionMethodLabel: SUBMISSION_METHOD_LABELS[submissionMethod] || submissionMethod,
+    submittedByRole: sub.submittedByRole || (isManager ? 'zarzadca' : 'mieszkaniec'),
+    submittedByUserId: sub.submittedByUserId ?? sub.userId ?? null,
+    submittedByName:
+      sub.submittedByName ||
+      sub.residentName ||
+      (isManager ? 'Zarządca' : 'Mieszkaniec'),
+    note: typeof sub.note === 'string' ? sub.note : '',
+    confirmedByManager:
+      typeof sub.confirmedByManager === 'boolean' ? sub.confirmedByManager : isManager,
+    confirmedByResident:
+      typeof sub.confirmedByResident === 'boolean' ? sub.confirmedByResident : !isManager,
+  };
+}
+
 export function computeBannerType(windowInfo, requiredMetersCount, hasSubmittedForYear) {
   if (requiredMetersCount <= 0 || hasSubmittedForYear) return 'none';
   if (windowInfo.phase === 'open') return 'green';

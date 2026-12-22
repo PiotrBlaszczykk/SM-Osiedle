@@ -125,9 +125,25 @@ function renderHistoryHtml(history) {
             (sub) => `
           <div class="annual-history-item">
             <div class="annual-history-item__head">
-              <strong style="color:#ffffff;">Rozliczenie za rok ${sub.year}</strong>
-              <span class="num" style="font-size:0.78rem;color:var(--text-dim);">Wysłano: ${formatDateTime(sub.submittedAt)}</span>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <strong style="color:#ffffff;">Rozliczenie za rok ${sub.year}</strong>
+                ${
+                  sub.source === 'manager_paper'
+                    ? `<span class="badge badge--manager">Wpis spółdzielni · ${escapeHtml(sub.submissionMethodLabel || 'Kartka ze skrzynki')}</span>`
+                    : `<span class="badge badge--positive">Wysłano online</span>`
+                }
+              </div>
+              <span class="num" style="font-size:0.78rem;color:var(--text-dim);">${sub.source === 'manager_paper' ? 'Wprowadzono' : 'Wysłano'}: ${formatDateTime(sub.submittedAt)}</span>
             </div>
+            ${
+              sub.source === 'manager_paper' && (sub.submittedByName || sub.note)
+                ? `<p style="margin:0 0 8px;font-size:0.78rem;color:var(--text-muted);">
+                    ${sub.submittedByName ? `Wprowadził(a): <strong>${escapeHtml(sub.submittedByName)}</strong>` : ''}
+                    ${sub.submittedByName && sub.note ? ' · ' : ''}
+                    ${sub.note ? `Notatka: ${escapeHtml(sub.note)}` : ''}
+                  </p>`
+                : ''
+            }
             <div class="annual-readings-chips">
               ${(sub.readings || [])
                 .map(
@@ -177,7 +193,10 @@ export function renderAnnualReadingsSectionHtml({
 
   let statusBadge = `<span class="badge">Poza oknem (31 gru – 6 sty)</span>`;
   if (submission) {
-    statusBadge = `<span class="badge badge--positive">Wysłano za rok ${year}</span>`;
+    statusBadge =
+      submission.source === 'manager_paper'
+        ? `<span class="badge badge--manager">Wprowadziła spółdzielnia (${year})</span>`
+        : `<span class="badge badge--positive">Wysłano za rok ${year}</span>`;
   } else if (requiredMeters.length === 0) {
     statusBadge = `<span class="badge">Brak przypisanych liczników</span>`;
   } else if (win.phase === 'open') {
@@ -201,22 +220,46 @@ export function renderAnnualReadingsSectionHtml({
       ${renderHistoryHtml(history)}
     `;
   } else if (submission) {
+    const isManagerPaper = submission.source === 'manager_paper';
+    const methodLabel = submission.submissionMethodLabel || 'Kartka ze skrzynki';
+    const enteredBy = submission.submittedByName || 'Zarządca';
     bodyHtml = `
-      <div class="annual-submitted-box">
+      <div class="annual-submitted-box ${isManagerPaper ? 'annual-submitted-box--manager' : ''}">
         <div class="annual-submitted-box__head">
           <div style="display:flex;align-items:center;gap:10px;">
-            <span class="annual-check-circle" aria-hidden="true">✓</span>
+            <span class="annual-check-circle ${isManagerPaper ? 'annual-check-circle--manager' : ''}" aria-hidden="true">✓</span>
             <div>
               <strong style="color:#ffffff;font-size:0.96rem;display:block;">
-                Stany liczników za rok ${year} zostały przesłane i potwierdzone
+                ${
+                  isManagerPaper
+                    ? `Spółdzielnia wprowadziła Twoje stany liczników za rok ${year}`
+                    : `Stany liczników za rok ${year} zostały przesłane online i potwierdzone`
+                }
               </strong>
               <span style="font-size:0.8rem;color:var(--text-muted);">
-                Data wysłania: <span class="num">${formatDateTime(submission.submittedAt)}</span> · Lokal ${escapeHtml(apartment.number)}
+                ${
+                  isManagerPaper
+                    ? `Metoda: <strong style="color:#e2e8f0;">${escapeHtml(methodLabel)}</strong> · Wprowadził(a): <strong style="color:#e2e8f0;">${escapeHtml(enteredBy)}</strong> · Data: <span class="num">${formatDateTime(submission.submittedAt)}</span> · Lokal ${escapeHtml(apartment.number)}`
+                    : `Data wysłania: <span class="num">${formatDateTime(submission.submittedAt)}</span> · Lokal ${escapeHtml(apartment.number)}`
+                }
               </span>
             </div>
           </div>
-          <span class="badge badge--positive">Potwierdzone</span>
+          ${
+            isManagerPaper
+              ? `<span class="badge badge--manager">Wpis spółdzielni</span>`
+              : `<span class="badge badge--positive">Potwierdzone</span>`
+          }
         </div>
+
+        ${
+          isManagerPaper && submission.note
+            ? `<div class="annual-manager-note">
+                <span class="annual-manager-note__label">Notatka ze spółdzielni:</span>
+                <span>${escapeHtml(submission.note)}</span>
+              </div>`
+            : ''
+        }
 
         <div class="table-wrap" style="margin-top:14px;">
           <table class="data-table">
@@ -224,7 +267,7 @@ export function renderAnnualReadingsSectionHtml({
               <tr>
                 <th>Licznik</th>
                 <th>Kategoria</th>
-                <th class="col-num">Podany stan (31 gru ${year})</th>
+                <th class="col-num">${isManagerPaper ? `Zapisany stan (31 gru ${year})` : `Podany stan (31 gru ${year})`}</th>
               </tr>
             </thead>
             <tbody>
@@ -234,7 +277,7 @@ export function renderAnnualReadingsSectionHtml({
                 <tr>
                   <td><strong style="color:#ffffff;">${escapeHtml(r.label)}</strong></td>
                   <td><span class="prop-pill">${escapeHtml(getMeterCategoryLabel(r.type))}</span></td>
-                  <td class="col-num num" style="font-weight:700;color:var(--positive);">${escapeHtml(formatMeterValue(r.value, r.unit))}</td>
+                  <td class="col-num num" style="font-weight:700;color:${isManagerPaper ? '#93c5fd' : 'var(--positive)'};">${escapeHtml(formatMeterValue(r.value, r.unit))}</td>
                 </tr>`
                 )
                 .join('')}
